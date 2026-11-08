@@ -132,6 +132,24 @@ export async function seedProducts(seed, onProgress) {
   await updateDoc(doc(db, 'stores', storeId), { seedVersion: SEED_VERSION });
 }
 
+// 商品CSVの反映（更新と新規追加をまとめて書き込む）
+export async function applyProductPlan(plan, onProgress) {
+  const ops = [
+    ...plan.updates.map((u) => ({ ref: doc(productsCol(), u.id), data: u.changes })),
+    ...plan.creates.map((c) => ({ ref: doc(productsCol()), data: c })),
+  ];
+  const CHUNK = 200;
+  for (let i = 0; i < ops.length; i += CHUNK) {
+    const b = writeBatch(db);
+    for (const op of ops.slice(i, i + CHUNK)) {
+      b.set(op.ref, { ...op.data, updatedAt: serverTimestamp(), updatedBy: user.uid }, { merge: true });
+    }
+    await b.commit();
+    onProgress?.(Math.min(i + CHUNK, ops.length), ops.length);
+  }
+  return ops.length;
+}
+
 // ---- 請求書 ----
 export const hasInvoice = (no) => !!cache.invoices[no];
 

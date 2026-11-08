@@ -1,0 +1,136 @@
+// タノム管理画面の「商品CSV」から商品マスタを更新する
+// 取り込む項目：商品名・商品コード・規格（容量）・入数・注文単位・税区分・単価（参考値）
+// 在庫数・上代・バーコード・商品説明は取り込まない。
+import { parseCsv, specToMl } from './csv-parser.js';
+import { nameKey, cleanName } from './normalize.js';
+import { guessProduct } from './master.js';
+
+const REQUIRED = ['商品名', '規格', '単価', '単価単位'];
+// タノムのカテゴリ番号（管理画面の大分類）
+const CAT_NONALC = '009'; // ノンアル
+const CAT_LIQUEUR = '010'; // リキュール・その他
+const STANDARD_ML = [750, 1500, 3000, 375, 5000];
+
+export function isTanomuProductCsv(text) {
+  const head = text.slice(0, 400);
+  return REQUIRED.every((h) => head.includes(h)) && !head.includes('請求番号');
+}
+
+const num = (s) => {
+  const n = Number(String(s ?? '').replace(/[¥,\s]/g, ''));
+  return Number.isFinite(n) && String(s ?? '').trim() !== '' ? n : null;
+};
+const unitOf = (u) => (/^cs$/i.test(String(u).trim()) ? 'ケース' : String(u || '').trim());
+
+export function parseTanomuProductCsv(text) {
+  const rows = parseCsv(text.replace(/^﻿/, ''));
+  const header = rows[0].map((h) => h.trim());
+  const missing = REQUIRED.filter((h) => !header.includes(h));
+  if (missing.length) throw new Error(`タノムの商品CSVではありません（${missing.join('・')} の列がありません）`);
+  const col = (r, name) => r[header.indexOf(name)] ?? '';
+  const seen = new Set();
+  const items = [];
+  for (const r of rows.slice(1)) {
+    const rawName = col(r, '商品名');
+    if (!rawName.trim()) continue;
+    const key = nameKey(rawName);
+    if (seen.has(key)) continue; // 同名の重複は先頭を採用
+    seen.add(key);
+    const cats = col(r, 'カテゴリ')
+      .split(/[,、]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    items.push({
+      rawName,
+      key,
+      code: col(r, '商品コード').trim(),
+      spec: col(r, '規格').trim(),
+      specMl: specToMl(col(r, '規格')),
+      caseSize: num(col(r, '入数')),
+      orderUnit: unitOf(col(r, '注文単位')),
+      priceUnit: unitOf(col(r, '単価単位')),
+      unitPrice: num(col(r, '単価')),
+      taxRate: num(String(col(r, '税区分')).replace('%', '')),
+      cats,
+    });
+  }
+  return items;
+}
+
+// CSVの1商品から、品目・容量の推測と「要確認」の判定をする
+function guessFor(item) {
+  const g = guessProduct(item.rawName, item.specMl, item.taxRate);
+  let kind = g.kind;
+  if (item.cats.includes(CAT_NONALC)) kind = '酒類以外';
+  const volumeMl = item.specMl || g.volumeMl;
+  const needsReview =
+    kind !== '果実酒' ||
+    item.cats.includes(CAT_LIQUEUR) ||
+    item.cats.includes(CAT_NONALC) ||
+    !item.specMl ||
+    !STANDARD_ML.includes(volumeMl);
+  return { kind, volumeMl, needsReview };
+}
+
+const priceFields = (item) => ({
+  unitPrice: item.unitPrice,
+  priceUnit: item.priceUnit || null,
+  orderUnit: item.orderUnit || null,
+  taxRate: item.taxRate,
+});
+
+// 既存マスタとの突き合わせ（反映前のプレビュー用）
+export function planMasterUpdate(items, products) {
+  const byCode = new Map();
+  const byKey = new Map();
+  for (const p of products) {
+    if (p.code && !byCode.has(p.code)) byCode.set(p.code, p);
+    for (const k of p.keys || []) if (!byKey.has(k)) byKey.set(k, p);
+  }
+  const plan = { updates: [], creates: [], unchanged: 0, priceChanged: 0, volumeConflicts: [], reviewNew: 0, autoFixed: 0 };
+  const touched = new Set();
+
+  for (const it of items) {
+    const p = byKey.get(it.key) || (it.code && byCode.get(it.code)) || null;
+    if (p && touched.has(p.id)) continue;
+    if (!p) {
+      const g = guessFor(it);
+      if (g.needsReview) plan.reviewNew++;
+      plan.creates.push({
+        name: cleanName(it.rawName),
+        code: it.code,
+        volumeMl: g.volumeMl,
+        caseSize: it.caseSize,
+        kind: g.kind,
+        keys: [it.key],
+        source: 'tanomu-csv',
+        needsReview: g.needsReview,
+        ...priceFields(it),
+      });
+      continue;
+    }
+    touched.add(p.id);
+    const ch = {};
+    if (it.code && p.code !== it.code) ch.code = it.code;
+    if (it.caseSize && p.caseSize !== it.caseSize) ch.caseSize = it.caseSize;
+    for (const [k, v] of Object.entries(priceFields(it))) if ((p[k] ?? null) !== (v ?? null)) ch[k] = v;
+    if ('unitPrice' in ch && p.unitPrice != null) plan.priceChanged++;
+    if (!(p.keys || []).includes(it.key)) ch.keys = [...(p.keys || []), it.key];
+
+    if (p.source === 'auto' && p.needsReview && !p.manualEdit) {
+      // 請求CSVから仮登録した商品は、商品CSVの規格・カテゴリで判定し直す
+      const g = guessFor(it);
+      if (p.volumeMl !== g.volumeMl) ch.volumeMl = g.volumeMl;
+      if (p.kind !== g.kind) ch.kind = g.kind;
+      if (p.needsReview !== g.needsReview) ch.needsReview = g.needsReview;
+      if (!g.needsReview) plan.autoFixed++;
+    } else if (it.specMl && p.volumeMl !== it.specMl && !p.manualEdit) {
+      // 容量が食い違う場合は書き換えずに「要確認」を付ける
+      plan.volumeConflicts.push({ name: p.name, master: p.volumeMl, csv: it.specMl });
+      if (!p.needsReview) ch.needsReview = true;
+    }
+    if (Object.keys(ch).length) plan.updates.push({ id: p.id, changes: ch });
+    else plan.unchanged++;
+  }
+  return plan;
+}

@@ -233,3 +233,11 @@ table.lines-table { border-collapse: collapse; font-size: 12px; width: max-conte
 .lines-table th { color: var(--muted); font-weight: 600; }
 .lines-table td:nth-child(2), .lines-table th:nth-child(2) { text-align: left; }
 .lines-table td.cust { max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
+
+/* 商品CSVのプレビュー */
+.csv-plan { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.csv-plan p { margin: 0 0 6px; }
+ul.plain { margin: 0; padding-left: 1.2em; font-size: 14px; line-height: 1.8; }
+#product-csv-card .btn.file { width: auto; font-weight: normal; min-height: 40px; }
+
+.btn[disabled] { opacity: .45; cursor: default; }

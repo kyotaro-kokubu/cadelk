@@ -5,6 +5,7 @@ import * as account from './account.js';
 import { configured, signInWithGoogle, watchAuth, logout } from './firebase.js';
 import { KINDS, categoryFor, guessProduct, isNonProductName } from './master.js';
 import { isTanomuCsv, parseTanomuCsv } from './csv-parser.js';
+import { isTanomuProductCsv, parseTanomuProductCsv, planMasterUpdate } from './product-csv.js';
 import { aggregate, breakdown, fiscalYears, fiscalYearOf, UNCLASSIFIED } from './aggregate.js';
 import { nameKey, cleanName } from './normalize.js';
 
@@ -182,6 +183,7 @@ $('#pdf-input').addEventListener('change', async (e) => {
     try {
       if (/\.csv$/i.test(f.name) || f.type === 'text/csv') {
         const text = await f.text();
+        if (isTanomuProductCsv(text)) throw new Error('これは商品CSVです。「設定」タブの「商品マスタをタノムの商品CSVで更新」から取り込んでください');
         if (!isTanomuCsv(text)) throw new Error('タノムの請求CSVとして読み取れませんでした');
         parseTanomuCsv(text).forEach((inv) => add({ ...inv, fileName: f.name }));
       } else {
@@ -640,7 +642,9 @@ function renderProducts() {
         .map(
           (p) => `<li><div>${p.needsReview ? '<span class="chip warn">要確認</span> ' : ''}${esc(p.name)}<br><small class="muted">${p.volumeMl}ml ／ ${esc(p.kind)} ／ ${esc(
             categoryFor(p.kind, p.volumeMl),
-          )}${p.caseSize ? ` ／ 入数${p.caseSize}` : ''}${p.code ? ` ／ ${esc(p.code)}` : ''}</small></div>
+          )}${p.caseSize ? ` ／ 入数${p.caseSize}` : ''}${p.code ? ` ／ ${esc(p.code)}` : ''}${
+            p.unitPrice != null ? ` ／ 単価¥${fmt(p.unitPrice) || 0}/${esc(p.priceUnit || '本')}` : ''
+          }</small></div>
           <button class="btn small" data-edit="${esc(p.id)}">編集</button></li>`,
         )
         .join('')}</ul>${pager}`
@@ -710,6 +714,8 @@ function openProductDialog(ctx) {
   form.caseSize.value = p?.caseSize ?? g.caseSize;
   form.kind.value = p?.kind ?? g.kind;
   updateCategory();
+  $('#pd-price').textContent =
+    p?.unitPrice != null ? `タノム登録単価（参考）：¥${fmt(p.unitPrice) || 0}/${p.priceUnit || '本'}` : '';
 
   const others = store.getState().products;
   $('#pd-alias').innerHTML =
@@ -754,6 +760,7 @@ dlg.addEventListener('close', () => {
       keys: [...keys],
       source: product?.source || 'manual',
       needsReview: false,
+      manualEdit: true,
     })
     .catch(fail);
 });
@@ -840,6 +847,63 @@ function renderSettings() {
   $('#local-count').textContent = localCount;
   renderMembers();
 }
+
+
+// ---------- 商品CSVでマスタ更新 ----------
+let productPlan = null;
+$('#product-csv-input').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  const box = $('#product-csv-preview');
+  if (!f) return;
+  try {
+    const text = await f.text();
+    if (!isTanomuProductCsv(text)) throw new Error('タノムの商品CSVとして読み取れませんでした（請求CSVは「取込」タブへ）');
+    const items = parseTanomuProductCsv(text);
+    productPlan = planMasterUpdate(items, store.getState().products);
+    const pl = productPlan;
+    box.innerHTML = `
+      <div class="csv-plan">
+        <p><b>${items.length}商品</b>を読み込みました。</p>
+        <ul class="plain">
+          <li>既存の商品を更新：<b>${pl.updates.length}件</b>（うち単価の変更 ${pl.priceChanged}件${
+            pl.autoFixed ? `、仮登録の商品を確定 ${pl.autoFixed}件` : ''
+          }）</li>
+          <li>新しく追加：<b>${pl.creates.length}件</b>（うち要確認 ${pl.reviewNew}件）</li>
+          <li>変更なし：${pl.unchanged}件</li>
+          ${
+            pl.volumeConflicts.length
+              ? `<li class="warn-text">容量がマスタと食い違う商品：${pl.volumeConflicts.length}件（書き換えずに「要確認」を付けます）</li>`
+              : ''
+          }
+        </ul>
+        <div class="row end">
+          <button class="btn" data-plan-cancel>取り消し</button>
+          <button class="btn primary" data-plan-apply ${pl.updates.length + pl.creates.length ? '' : 'disabled'}>反映する</button>
+        </div>
+      </div>`;
+  } catch (err) {
+    box.innerHTML = `<p class="error-text">${esc(err.message)}</p>`;
+  }
+});
+$('#product-csv-preview').addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if ('planCancel' in b.dataset) {
+    productPlan = null;
+    $('#product-csv-preview').innerHTML = '';
+  } else if ('planApply' in b.dataset && productPlan) {
+    b.disabled = true;
+    try {
+      const n = await store.applyProductPlan(productPlan, (i, total) => (b.textContent = `反映中 ${i}/${total}`));
+      $('#product-csv-preview').innerHTML = `<p class="muted">${n}件を反映しました。「商品」タブの「要確認」で、推測した品目を確認してください。</p>`;
+      productPlan = null;
+    } catch (err) {
+      b.disabled = false;
+      fail(err);
+    }
+  }
+});
 
 $('#migrate-btn').addEventListener('click', async (e) => {
   const btn = e.target;

@@ -141,6 +141,15 @@
           <ul class="simple" id="member-list"></ul>
           <div id="invite-area"></div>
         </div>
+        <div class="card" id="product-csv-card">
+          <h2>商品マスタをタノムの商品CSVで更新</h2>
+          <p class="muted">タノム管理画面からダウンロードした商品CSVを選ぶと、変更内容を確認してから反映できます。取り込むのは商品名・コード・規格（容量）・入数・注文単位・税区分・単価です（在庫数・上代・バーコードは取り込みません）。手で直した品目・容量は上書きしません。</p>
+          <label class="btn file">
+            商品CSVを選ぶ
+            <input id="product-csv-input" type="file" accept="text/csv,.csv" hidden />
+          </label>
+          <div id="product-csv-preview"></div>
+        </div>
         <div class="card" id="migrate-card" hidden>
           <h2>この端末のデータを移す</h2>
           <p class="muted">ログイン機能を入れる前にこの端末で取り込んだ請求書が <b id="local-count"></b> 件あります。店舗のデータに移しますか？</p>
@@ -178,7 +187,7 @@
           <label>入数(ケース) <input name="caseSize" type="number" inputmode="numeric" /></label>
         </div>
         <label>酒類の品目 <select name="kind"></select></label>
-        <p class="muted">報告表の区分：<b id="pd-category"></b></p>
+        <p class="muted">報告表の区分：<b id="pd-category"></b><br><span id="pd-price"></span></p>
         <div id="pd-alias"></div>
         <div class="row end">
           <button value="cancel" class="btn" formnovalidate>キャンセル</button>
