@@ -1,5 +1,5 @@
 // オフラインでも開けるようにアプリ本体をキャッシュする
-const CACHE = 'sake-report-v6';
+const CACHE = 'sake-report-v7';
 const ASSETS = [
   './', 'index.html', 'style.css', 'manifest.webmanifest', 'icon.svg',
   'js/app.js', 'js/invoice-parser.js', 'js/csv-parser.js', 'js/normalize.js', 'js/master.js', 'js/local-store.js', 'js/cloud-store.js', 'js/account.js', 'js/firebase.js', 'js/firebase-config.js', 'js/aggregate.js',
@@ -22,7 +22,8 @@ self.addEventListener('fetch', (e) => {
   // Firebase の認証・データ通信はSDKに任せる（キャッシュしない）
   if (/googleapis\.com|firebaseapp\.com|identitytoolkit|securetoken|127\.0\.0\.1:(9099|8080)/.test(url.href) || url.pathname.startsWith('/__/')) return;
   e.respondWith(
-    fetch(e.request)
+    // 自サイトのファイルは毎回更新を確認する（古いJSと新しいHTMLが混ざるのを防ぐ）
+    fetch(e.request, url.origin === location.origin ? { cache: 'no-cache' } : undefined)
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
