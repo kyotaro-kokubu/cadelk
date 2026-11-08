@@ -1,8 +1,8 @@
 // オフラインでも開けるようにアプリ本体をキャッシュする
-const CACHE = 'sake-report-v2';
+const CACHE = 'sake-report-v3';
 const ASSETS = [
   './', 'index.html', 'style.css', 'manifest.webmanifest', 'icon.svg',
-  'js/app.js', 'js/invoice-parser.js', 'js/normalize.js', 'js/master.js', 'js/store.js', 'js/aggregate.js', 'data/tanomu-products.json',
+  'js/app.js', 'js/invoice-parser.js', 'js/normalize.js', 'js/master.js', 'js/local-store.js', 'js/cloud-store.js', 'js/account.js', 'js/firebase.js', 'js/firebase-config.js', 'js/aggregate.js', 'data/tanomu-products.json',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
 ];
@@ -18,6 +18,9 @@ self.addEventListener('activate', (e) => {
 // ネットワーク優先、オフライン時はキャッシュ
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  const url = new URL(e.request.url);
+  // Firebase の認証・データ通信はSDKに任せる（キャッシュしない）
+  if (/googleapis\.com|firebaseapp\.com|identitytoolkit|securetoken|127\.0\.0\.1:(9099|8080)/.test(url.href) || url.pathname.startsWith('/__/')) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {

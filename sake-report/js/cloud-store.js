@@ -1,0 +1,171 @@
+// 店舗のデータ（商品マスタ・請求書）を Firestore と同期する。
+// 画面側は従来どおり同期的に getState() / findProduct() を使い、変更は onChange で通知する。
+import {
+  doc,
+  collection,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  writeBatch,
+  arrayUnion,
+  serverTimestamp,
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { db } from './firebase.js';
+import { nameKey, cleanName } from './normalize.js';
+
+export const SEED_VERSION = 1;
+
+let storeId = null;
+let user = null;
+let unsub = [];
+const cache = { products: [], invoices: {}, lines: [], store: null, ready: { products: false, invoices: false } };
+let keyIndex = new Map();
+let codeIndex = new Map();
+let notify = () => {};
+
+export function start(sid, currentUser, onChange) {
+  stop();
+  storeId = sid;
+  user = currentUser;
+  notify = onChange;
+  unsub.push(
+    onSnapshot(doc(db, 'stores', sid), (s) => {
+      cache.store = s.data() || null;
+      notify('store');
+    }),
+    onSnapshot(collection(db, 'stores', sid, 'products'), (snap) => {
+      cache.products = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      rebuildIndex();
+      cache.ready.products = true;
+      notify('products');
+    }),
+    onSnapshot(collection(db, 'stores', sid, 'invoices'), (snap) => {
+      cache.invoices = {};
+      cache.lines = [];
+      for (const d of snap.docs) {
+        const { lines = [], ...meta } = d.data();
+        cache.invoices[d.id] = { invoiceNo: d.id, ...meta, lineCount: lines.length };
+        cache.lines.push(...lines);
+      }
+      cache.ready.invoices = true;
+      notify('invoices');
+    }),
+  );
+}
+
+export function stop() {
+  unsub.forEach((u) => u());
+  unsub = [];
+  cache.products = [];
+  cache.invoices = {};
+  cache.lines = [];
+  cache.store = null;
+  cache.ready = { products: false, invoices: false };
+  rebuildIndex();
+}
+
+function rebuildIndex() {
+  keyIndex = new Map();
+  codeIndex = new Map();
+  for (const p of cache.products) {
+    for (const k of p.keys || []) if (!keyIndex.has(k)) keyIndex.set(k, p);
+    if (p.code && !codeIndex.has(p.code)) codeIndex.set(p.code, p);
+  }
+}
+
+export const getState = () => cache;
+
+export function findProduct(line) {
+  return (line.code && codeIndex.get(line.code)) || keyIndex.get(line.key) || null;
+}
+
+// ---- 商品マスタ ----
+const productsCol = () => collection(db, 'stores', storeId, 'products');
+
+export function upsertProduct(p) {
+  const { id, ...data } = p;
+  const ref = id ? doc(productsCol(), id) : doc(productsCol());
+  return setDoc(ref, { ...data, updatedAt: serverTimestamp(), updatedBy: user.uid }, { merge: true });
+}
+
+export const deleteProduct = (id) => deleteDoc(doc(productsCol(), id));
+
+export function addAlias(productId, rawName) {
+  return updateDoc(doc(productsCol(), productId), { keys: arrayUnion(nameKey(rawName)) });
+}
+
+// タノム商品一覧から作った初期マスタを入れる（店舗作成時に一度だけ）
+export async function seedProducts(seed, onProgress) {
+  const items = seed.products;
+  const CHUNK = 100;
+  for (let i = 0; i < items.length; i += CHUNK) {
+    const b = writeBatch(db);
+    for (const s of items.slice(i, i + CHUNK)) {
+      b.set(doc(productsCol(), `t${s.tanomuId}`), {
+        tanomuId: s.tanomuId,
+        name: cleanName(s.rawName),
+        code: s.code || '',
+        volumeMl: s.volumeMl,
+        caseSize: s.caseSize ?? null,
+        kind: s.kind,
+        keys: [nameKey(s.rawName)],
+        source: 'tanomu',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await b.commit();
+    onProgress?.(Math.min(i + CHUNK, items.length), items.length);
+  }
+  await updateDoc(doc(db, 'stores', storeId), { seedVersion: SEED_VERSION });
+}
+
+// ---- 請求書 ----
+export const hasInvoice = (no) => !!cache.invoices[no];
+
+export function saveInvoice(inv) {
+  return setDoc(doc(db, 'stores', storeId, 'invoices', inv.invoiceNo), {
+    invoiceDate: inv.invoiceDate,
+    customer: inv.customer || '',
+    total: inv.total || 0,
+    importedAt: inv.importedAt || new Date().toISOString(),
+    importedBy: user.uid,
+    importedByName: user.displayName || user.email || '',
+    lines: inv.lines,
+  });
+}
+
+export const deleteInvoice = (no) => deleteDoc(doc(db, 'stores', storeId, 'invoices', no));
+
+// ---- バックアップ ----
+export function exportJson() {
+  const invoices = Object.values(cache.invoices).map((i) => ({
+    ...i,
+    lines: cache.lines.filter((l) => l.invoiceNo === i.invoiceNo),
+  }));
+  return JSON.stringify({ storeName: cache.store?.name, products: cache.products, invoices }, null, 2);
+}
+
+// 端末内（旧バージョン）のデータやバックアップをクラウドへ取り込む
+export async function importData(data, onProgress) {
+  const invoices = data.invoices
+    ? Array.isArray(data.invoices)
+      ? data.invoices
+      : Object.values(data.invoices).map((i) => ({
+          ...i,
+          lines: (data.lines || []).filter((l) => l.invoiceNo === i.invoiceNo),
+        }))
+    : [];
+  let done = 0;
+  for (const inv of invoices) {
+    await saveInvoice(inv);
+    onProgress?.(++done, invoices.length);
+  }
+  // 手で登録した商品（タノム由来でないもの）だけ追加
+  for (const p of data.products || []) {
+    if (p.tanomuId || p.source === 'tanomu') continue;
+    const exists = (p.keys || []).some((k) => keyIndex.has(k));
+    if (!exists) await upsertProduct({ ...p, id: undefined });
+  }
+  return invoices.length;
+}

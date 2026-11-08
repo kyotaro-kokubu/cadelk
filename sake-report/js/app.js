@@ -1,6 +1,9 @@
 import { parseInvoicePdf } from './invoice-parser.js';
-import * as store from './store.js';
-import { KINDS, categoryFor, guessProduct, bottlesOf } from './master.js';
+import * as store from './cloud-store.js';
+import * as localStore from './local-store.js';
+import * as account from './account.js';
+import { configured, signInWithGoogle, watchAuth, logout } from './firebase.js';
+import { KINDS, categoryFor, guessProduct } from './master.js';
 import { aggregate, fiscalYears, fiscalYearOf, UNCLASSIFIED } from './aggregate.js';
 import { nameKey, cleanName } from './normalize.js';
 
@@ -12,6 +15,137 @@ const fmt = (n, digits = 0) =>
 
 let pending = []; // 取込前の請求書
 const ui = { metric: 'bottles', mode: 'category', fy: null };
+const session = { user: null, storeId: null, member: null, stopMembers: null };
+
+function fail(e) {
+  console.error(e);
+  alert('エラー: ' + (e?.message || e));
+}
+
+// ---------- 画面切り替え ----------
+function showScreen(name) {
+  document.body.className = `state-${name}`;
+}
+
+// ---------- 起動・ログイン ----------
+if (!configured) {
+  showScreen('config');
+} else {
+  watchAuth(async (user) => {
+    session.user = user;
+    stopStore();
+    if (!user) return showScreen('login');
+    showScreen('loading');
+    try {
+      const m = await account.loadMembership(user);
+      if (!m) {
+        $('#onboard-user').textContent = `${user.email} でログイン中`;
+        return showScreen('onboard');
+      }
+      await enterStore(m.storeId, m.member);
+    } catch (e) {
+      fail(e);
+      showScreen('login');
+    }
+  });
+}
+
+$('#google-login').addEventListener('click', async () => {
+  $('#login-error').textContent = '';
+  try {
+    await signInWithGoogle();
+  } catch (e) {
+    if (e.code !== 'auth/popup-closed-by-user') $('#login-error').textContent = 'ログインできませんでした：' + e.message;
+  }
+});
+document.querySelectorAll('[data-logout]').forEach((b) =>
+  b.addEventListener('click', async () => {
+    if (confirm('ログアウトしますか？')) await logout();
+  }),
+);
+
+$('#join-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#join-error').textContent = '';
+  const btn = e.submitter;
+  btn.disabled = true;
+  try {
+    const sid = await account.joinWithCode(session.user, e.target.code.value);
+    const m = await account.loadMembership(session.user);
+    await enterStore(sid, m.member);
+  } catch (err) {
+    $('#join-error').textContent = err.code === 'permission-denied' ? '招待コードが無効です' : err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('#create-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#create-error').textContent = '';
+  const btn = e.submitter;
+  btn.disabled = true;
+  try {
+    const sid = await account.createStore(session.user, e.target.name.value.trim());
+    const m = await account.loadMembership(session.user);
+    await enterStore(sid, m.member);
+  } catch (err) {
+    $('#create-error').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+async function enterStore(storeId, member) {
+  session.storeId = storeId;
+  session.member = member;
+  store.start(storeId, session.user, scheduleRender);
+  session.stopMembers = account.watchMembers(storeId, renderMembers);
+  showScreen('app');
+  showTab('import');
+  // オーナーは初回に商品マスタの初期データを入れる（途中で止まった場合も再開）
+  if (member.role === 'owner') maybeSeed();
+}
+
+function stopStore() {
+  store.stop();
+  session.stopMembers?.();
+  session.stopMembers = null;
+  session.storeId = null;
+  session.member = null;
+  pending = [];
+}
+
+let seeding = false;
+async function maybeSeed() {
+  // 店舗情報の同期を待つ
+  for (let i = 0; i < 50 && !store.getState().store; i++) await new Promise((r) => setTimeout(r, 100));
+  const s = store.getState().store;
+  if (seeding || !s || (s.seedVersion || 0) >= store.SEED_VERSION) return;
+  seeding = true;
+  const note = $('#sync-status');
+  try {
+    const seed = await fetch('data/tanomu-products.json').then((r) => r.json());
+    await store.seedProducts(seed, (n, total) => {
+      note.hidden = false;
+      note.textContent = `商品マスタを準備中 ${n}/${total}`;
+    });
+  } catch (e) {
+    fail(e);
+  } finally {
+    seeding = false;
+    updateSyncStatus();
+  }
+}
+
+function updateSyncStatus() {
+  const note = $('#sync-status');
+  if (seeding) return;
+  note.hidden = navigator.onLine;
+  note.textContent = 'オフライン（電波が戻ると自動で同期）';
+}
+addEventListener('online', updateSyncStatus);
+addEventListener('offline', updateSyncStatus);
 
 // ---------- タブ ----------
 document.querySelectorAll('nav.tabs button').forEach((b) =>
@@ -22,6 +156,16 @@ function showTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${name}`));
   render();
   window.scrollTo(0, 0);
+}
+
+let renderQueued = false;
+function scheduleRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    render();
+  });
 }
 
 // ---------- 取込 ----------
@@ -83,7 +227,13 @@ function renderPending() {
         </summary>
         <p class="muted">
           ${inv.sumOk === false ? '<b class="warn-text">明細の合計が小計と一致しません。読み取り結果を確認してください。</b><br>' : ''}
-          ${dup ? `<b class="warn-text">この請求書は ${esc(new Date(prev.importedAt).toLocaleString('ja-JP'))} に取込済みです。</b>` : ''}
+          ${
+            dup
+              ? `<b class="warn-text">この請求書は ${esc(new Date(prev.importedAt).toLocaleString('ja-JP'))} に${
+                  prev.importedByName ? esc(prev.importedByName) + 'さんが' : ''
+                }取込済みです。</b>`
+              : ''
+          }
         </p>
         <ul class="lines">
           ${inv.lines
@@ -109,29 +259,39 @@ function renderPending() {
       .join('');
 }
 
-$('#import-results').addEventListener('click', (e) => {
+$('#import-results').addEventListener('click', async (e) => {
   const t = e.target.closest('button');
   if (!t) return;
-  if (t.dataset.commit) {
-    const inv = pending[Number(t.dataset.commit)];
-    if (store.hasInvoice(inv.invoiceNo) && !confirm(`請求書 ${inv.invoiceNo} は取込済みです。上書きしますか？`)) return;
-    store.saveInvoice(inv);
-    pending.splice(Number(t.dataset.commit), 1);
-    render();
-  } else if ('commitNew' in t.dataset) {
-    const fresh = pending.filter((p) => !p.error && !store.hasInvoice(p.invoiceNo));
-    fresh.forEach((p) => store.saveInvoice(p));
-    pending = pending.filter((p) => !fresh.includes(p));
-    render();
-  } else if ('discardAll' in t.dataset) {
-    pending = [];
-    render();
-  } else if (t.dataset.discard) {
-    pending.splice(Number(t.dataset.discard), 1);
-    render();
-  } else if (t.dataset.register) {
-    const line = pending.flatMap((p) => p.lines || []).find((l) => l.id === t.dataset.register);
-    if (line) openProductDialog({ fromLine: line });
+  try {
+    if (t.dataset.commit) {
+      const inv = pending[Number(t.dataset.commit)];
+      if (store.hasInvoice(inv.invoiceNo) && !confirm(`請求書 ${inv.invoiceNo} は取込済みです。上書きしますか？`)) return;
+      t.disabled = true;
+      await store.saveInvoice(inv);
+      pending = pending.filter((p) => p !== inv);
+      render();
+    } else if ('commitNew' in t.dataset) {
+      t.disabled = true;
+      const fresh = pending.filter((p) => !p.error && !store.hasInvoice(p.invoiceNo));
+      for (const [i, p] of fresh.entries()) {
+        t.textContent = `保存中 ${i + 1}/${fresh.length}`;
+        await store.saveInvoice(p);
+      }
+      pending = pending.filter((p) => !fresh.includes(p));
+      render();
+    } else if ('discardAll' in t.dataset) {
+      pending = [];
+      render();
+    } else if (t.dataset.discard) {
+      pending.splice(Number(t.dataset.discard), 1);
+      render();
+    } else if (t.dataset.register) {
+      const line = pending.flatMap((p) => p.lines || []).find((l) => l.id === t.dataset.register);
+      if (line) openProductDialog({ fromLine: line });
+    }
+  } catch (err) {
+    t.disabled = false;
+    fail(err);
   }
 });
 
@@ -141,7 +301,9 @@ function renderInvoiceList() {
     (a, b) => (b.invoiceDate || '').localeCompare(a.invoiceDate || '') || b.invoiceNo.localeCompare(a.invoiceNo),
   );
   if (!invs.length) {
-    $('#invoice-list').innerHTML = '<p class="muted">まだありません</p>';
+    $('#invoice-list').innerHTML = store.getState().ready.invoices
+      ? '<p class="muted">まだありません</p>'
+      : '<p class="muted">読み込み中…</p>';
     return;
   }
   const byMonth = new Map();
@@ -160,7 +322,9 @@ function renderInvoiceList() {
         <summary><span class="m-label">${label}</span><span class="m-meta">${list.length}件 ／ ¥${fmt(total)}</span></summary>
         <ul class="simple">${list
           .map(
-            (i) => `<li><div><b>${esc(i.invoiceDate.slice(5))}</b> ${esc(i.customer)} 様<br><small class="muted">No.${esc(i.invoiceNo)} ／ ¥${fmt(i.total)}</small></div>
+            (i) => `<li><div><b>${esc((i.invoiceDate || '').slice(5))}</b> ${esc(i.customer)} 様<br><small class="muted">No.${esc(
+              i.invoiceNo,
+            )} ／ ¥${fmt(i.total)}${i.importedByName ? ` ／ ${esc(i.importedByName)}` : ''}</small></div>
             <button class="btn small" data-del-invoice="${esc(i.invoiceNo)}">削除</button></li>`,
           )
           .join('')}</ul>
@@ -180,9 +344,8 @@ $('#invoice-list').addEventListener(
 );
 $('#invoice-list').addEventListener('click', (e) => {
   const no = e.target.dataset?.delInvoice;
-  if (no && confirm(`請求書 ${no} の取込を取り消しますか？`)) {
-    store.deleteInvoice(no);
-    render();
+  if (no && confirm(`請求書 ${no} の取込を取り消しますか？（店舗の全員から見えなくなります）`)) {
+    store.deleteInvoice(no).catch(fail);
   }
 });
 
@@ -281,7 +444,7 @@ function unregisteredGroups() {
 }
 
 function renderProducts() {
-  const groups = unregisteredGroups();
+  const groups = store.getState().ready.products ? unregisteredGroups() : [];
   const badge = $('#unreg-badge');
   badge.hidden = !groups.length;
   badge.textContent = groups.length;
@@ -298,10 +461,11 @@ function renderProducts() {
           .join('')}</ul></div>`
     : '';
 
-  const q = nameKey($('#product-search').value || '');
+  const raw = ($('#product-search').value || '').trim();
+  const q = nameKey(raw);
   const all = store.getState().products;
   const products = all
-    .filter((p) => !q || p.keys.some((k) => k.includes(q)) || nameKey(p.name).includes(q) || p.code === $('#product-search').value.trim())
+    .filter((p) => !q || (p.keys || []).some((k) => k.includes(q)) || nameKey(p.name).includes(q) || p.code === raw)
     .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
   const LIMIT = 100;
   $('#product-count').textContent = q ? `${products.length}件該当 ／ 全${all.length}件` : `全${all.length}件`;
@@ -317,9 +481,10 @@ function renderProducts() {
         .join('')}</ul>${
         products.length > LIMIT ? `<p class="muted">先頭${LIMIT}件を表示中。商品名やコードで絞り込んでください。</p>` : ''
       }`
-    : '<p class="muted">該当する商品はありません</p>';
+    : `<p class="muted">${store.getState().ready.products ? '該当する商品はありません' : '読み込み中…'}</p>`;
 }
 $('#product-search').addEventListener('input', renderProducts);
+$('#add-product').addEventListener('click', () => openProductDialog({}));
 $('#tab-products').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
@@ -344,9 +509,9 @@ function openProductDialog(ctx) {
   dialogCtx = ctx;
   const p = ctx.product;
   const l = ctx.fromLine;
-  const g = l ? guessProduct(l.rawName) : null;
+  const g = guessProduct(l?.rawName || '');
   $('#pd-title').textContent = p ? '商品を編集' : '商品を登録';
-  form.name.value = p?.name ?? cleanName(l.rawName);
+  form.name.value = p?.name ?? (l ? cleanName(l.rawName) : '');
   form.code.value = p?.code ?? l?.code ?? '';
   form.volumeMl.value = p?.volumeMl ?? g.volumeMl;
   form.caseSize.value = p?.caseSize ?? g.caseSize;
@@ -357,7 +522,8 @@ function openProductDialog(ctx) {
   $('#pd-alias').innerHTML =
     l && others.length
       ? `<label>または既存の商品と同じものとして紐付け
-          <select name="alias"><option value="">（紐付けない）</option>${others
+          <select name="alias"><option value="">（紐付けない）</option>${[...others]
+            .sort((a, b) => a.name.localeCompare(b.name, 'ja'))
             .map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`)
             .join('')}</select></label>`
       : p
@@ -365,9 +531,8 @@ function openProductDialog(ctx) {
         : '';
   $('#pd-delete')?.addEventListener('click', () => {
     if (confirm('この商品を削除しますか？（取込済みの明細は「未登録」に戻ります）')) {
-      store.deleteProduct(p.id);
+      store.deleteProduct(p.id).catch(fail);
       dlg.close('cancel');
-      render();
     }
   });
   dlg.showModal();
@@ -377,13 +542,16 @@ dlg.addEventListener('close', () => {
   if (dlg.returnValue !== 'ok' || !dialogCtx) return;
   const { product, fromLine } = dialogCtx;
   const alias = form.alias?.value;
+  dialogCtx = null;
   if (fromLine && alias) {
-    store.addAlias(alias, fromLine.rawName);
-  } else {
-    const keys = new Set(product?.keys || []);
-    if (fromLine) keys.add(fromLine.key);
-    keys.add(nameKey(form.name.value));
-    store.upsertProduct({
+    store.addAlias(alias, fromLine.rawName).catch(fail);
+    return;
+  }
+  const keys = new Set(product?.keys || []);
+  if (fromLine) keys.add(fromLine.key);
+  keys.add(nameKey(form.name.value));
+  store
+    .upsertProduct({
       id: product?.id,
       name: form.name.value.trim(),
       code: form.code.value.trim(),
@@ -391,13 +559,113 @@ dlg.addEventListener('close', () => {
       caseSize: Number(form.caseSize.value) || null,
       kind: form.kind.value,
       keys: [...keys],
-    });
-  }
-  dialogCtx = null;
-  render();
+      source: product?.source || 'manual',
+    })
+    .catch(fail);
 });
 
-// ---------- バックアップ ----------
+// ---------- 設定 ----------
+let members = [];
+function renderMembers(list) {
+  if (list) members = list;
+  const isOwner = session.member?.role === 'owner';
+  const me = session.user?.uid;
+  $('#member-list').innerHTML = members
+    .sort((a, b) => (a.role === 'owner' ? -1 : 1) - (b.role === 'owner' ? -1 : 1))
+    .map(
+      (m) => `<li><div>${esc(m.displayName || m.email)}${m.uid === me ? '（自分）' : ''}<br><small class="muted">${esc(
+        m.email,
+      )} ／ ${m.role === 'owner' ? 'オーナー' : 'スタッフ'}</small></div>
+      ${isOwner && m.uid !== me ? `<button class="btn small danger" data-remove-member="${esc(m.uid)}">外す</button>` : ''}</li>`,
+    )
+    .join('');
+}
+
+async function renderInvites() {
+  const area = $('#invite-area');
+  if (session.member?.role !== 'owner') {
+    area.innerHTML = '<p class="muted">メンバーの招待はオーナーが行います。</p>';
+    return;
+  }
+  let invites = [];
+  try {
+    invites = (await account.listInvites(session.storeId)).filter(
+      (i) => !i.usedBy && i.expiresAt?.toMillis() > Date.now(),
+    );
+  } catch (e) {
+    console.warn(e);
+  }
+  area.innerHTML = `
+    <p class="muted">スタッフを招待するには、招待コードを発行して本人に伝えてください。本人がGoogleでログインしてコードを入力すると参加できます（1回限り・7日間有効）。</p>
+    ${invites
+      .map(
+        (i) => `<div class="invite"><code>${esc(i.code.slice(0, 4))}-${esc(i.code.slice(4))}</code>
+        <small class="muted">${esc(i.expiresAt.toDate().toLocaleDateString('ja-JP'))}まで</small>
+        <button class="btn small" data-copy-invite="${esc(i.code)}">コピー</button>
+        <button class="btn small" data-delete-invite="${esc(i.code)}">取消</button></div>`,
+      )
+      .join('')}
+    <button class="btn primary" id="new-invite">招待コードを発行</button>`;
+}
+
+$('#tab-settings').addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  try {
+    if (b.id === 'new-invite') {
+      b.disabled = true;
+      await account.createInvite(session.user, session.storeId);
+      await renderInvites();
+    } else if (b.dataset.copyInvite) {
+      const c = b.dataset.copyInvite;
+      const text = `Ca' del K 販売数量集計への招待コード：${c.slice(0, 4)}-${c.slice(4)}\n${location.origin}${location.pathname}`;
+      if (navigator.share) await navigator.share({ text }).catch(() => {});
+      else await navigator.clipboard.writeText(text);
+    } else if (b.dataset.deleteInvite) {
+      await account.deleteInvite(b.dataset.deleteInvite);
+      await renderInvites();
+    } else if (b.dataset.removeMember) {
+      if (confirm('このメンバーを店舗から外しますか？')) await account.removeMember(session.storeId, b.dataset.removeMember);
+    }
+  } catch (err) {
+    b.disabled = false;
+    fail(err);
+  }
+});
+
+function renderSettings() {
+  const u = session.user;
+  if (!u) return;
+  $('#account-info').innerHTML = `${esc(u.displayName || '')}<br><small class="muted">${esc(u.email)} ／ ${
+    session.member?.role === 'owner' ? 'オーナー' : 'スタッフ'
+  }</small>`;
+  // 旧バージョン（端末内保存）のデータ
+  const local = localStore.getState();
+  const localCount = Object.keys(local.invoices || {}).length;
+  $('#migrate-card').hidden = !localCount;
+  $('#local-count').textContent = localCount;
+  renderMembers();
+}
+
+$('#migrate-btn').addEventListener('click', async (e) => {
+  const btn = e.target;
+  btn.disabled = true;
+  try {
+    const n = await store.importData(localStore.getState(), (i, total) => {
+      $('#migrate-progress').textContent = `${i}/${total}件を移しています…`;
+    });
+    $('#migrate-progress').textContent = `${n}件を移しました。`;
+    if (confirm('移行が完了しました。この端末内の古いデータを削除しますか？')) {
+      localStorage.removeItem('cadelk.sakeReport.v1');
+      location.reload();
+    }
+  } catch (err) {
+    fail(err);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 $('#backup-btn').addEventListener('click', () => {
   const d = new Date().toISOString().slice(0, 10);
   download(`販売数量_バックアップ_${d}.json`, store.exportJson(), 'application/json');
@@ -405,12 +673,13 @@ $('#backup-btn').addEventListener('click', () => {
 $('#restore-input').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   e.target.value = '';
-  if (!f || !confirm('現在のデータを置き換えて復元しますか？')) return;
+  if (!f || !confirm('バックアップの請求書と手動登録の商品を、店舗のデータに追加しますか？（同じ請求番号は上書きされます）'))
+    return;
   try {
-    store.importJson(await f.text());
-    render();
+    const n = await store.importData(JSON.parse(await f.text()));
+    alert(`${n}件の請求書を取り込みました`);
   } catch (err) {
-    alert(err.message);
+    fail(err);
   }
 });
 
@@ -425,24 +694,29 @@ function download(name, text, type) {
 
 // ---------- 描画 ----------
 function render() {
+  if (!session.storeId) return;
+  const s = store.getState().store;
+  if (s) $('#store-name').textContent = s.name;
+  const active = document.querySelector('.tab.active')?.id;
   renderPending();
   renderInvoiceList();
-  renderReport();
+  if (active === 'tab-report') renderReport();
   renderProducts();
+  if (active === 'tab-settings') {
+    renderSettings();
+    if (!renderInvites.done) {
+      renderInvites.done = true;
+      renderInvites();
+    }
+  } else {
+    renderInvites.done = false;
+  }
+  updateSyncStatus();
 }
-render();
-
-// タノム商品一覧の初期マスタを取り込む（新しい商品だけ追加）
-fetch('data/tanomu-products.json')
-  .then((r) => (r.ok ? r.json() : null))
-  .then((seed) => {
-    if (seed && store.seedProducts(seed)) render();
-  })
-  .catch(() => {});
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
 // 開発確認用
-window.__cadelk = { store, bottlesOf };
+window.__cadelk = { store, account, session };

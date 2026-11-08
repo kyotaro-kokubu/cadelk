@@ -2,3 +2,7 @@
 samples/
 .claude/
 .DS_Store
+node_modules/
+firebase-debug.log
+firestore-debug.log
+.firebase/

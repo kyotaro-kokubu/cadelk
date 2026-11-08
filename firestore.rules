@@ -1,0 +1,93 @@
+rules_version = '2';
+
+// 店舗（マスタアカウント）ごとにデータを分け、メンバーだけが読み書きできる。
+// 参加はオーナーが発行した招待コード（1回限り・7日間有効）でのみ可能。
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function memberPath(sid, uid) {
+      return /databases/$(database)/documents/stores/$(sid)/members/$(uid);
+    }
+    function isMember(sid) {
+      return signedIn() && exists(memberPath(sid, request.auth.uid));
+    }
+    function isOwner(sid) {
+      return signedIn() && get(memberPath(sid, request.auth.uid)).data.role == 'owner';
+    }
+    function invitePath(code) {
+      return /databases/$(database)/documents/invites/$(code);
+    }
+
+    // ユーザー → 所属店舗の対応（自分の分だけ。所属していない店舗は指定できない）
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['storeId', 'email', 'updatedAt'])
+        && existsAfter(memberPath(request.resource.data.storeId, uid));
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // 招待コード（コードを知っている人だけが1件取得できる。一覧はオーナーのみ）
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list: if signedIn() && isOwner(resource.data.storeId);
+      allow create: if signedIn()
+        && isOwner(request.resource.data.storeId)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.usedBy == null
+        && request.resource.data.expiresAt is timestamp;
+      // 使用済みにする（参加と同時に、本人だけ）
+      allow update: if signedIn()
+        && resource.data.usedBy == null
+        && resource.data.expiresAt > request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy', 'usedAt'])
+        && request.resource.data.usedBy == request.auth.uid
+        && existsAfter(memberPath(resource.data.storeId, request.auth.uid));
+      allow delete: if signedIn() && isOwner(resource.data.storeId);
+    }
+
+    match /stores/{sid} {
+      allow read: if isMember(sid);
+      // 店舗の作成（作成者が同時にオーナーとして参加する）
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && existsAfter(memberPath(sid, request.auth.uid));
+      allow update: if isOwner(sid)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerUid']);
+      allow delete: if false;
+
+      match /members/{uid} {
+        allow read: if isMember(sid);
+        allow create: if signedIn() && uid == request.auth.uid && (
+          // 店舗を新規作成するオーナー本人
+          (request.resource.data.role == 'owner'
+            && !exists(/databases/$(database)/documents/stores/$(sid))
+            && getAfter(/databases/$(database)/documents/stores/$(sid)).data.ownerUid == request.auth.uid)
+          ||
+          // 有効な招待コードを持つスタッフ
+          (request.resource.data.role == 'staff'
+            && request.resource.data.inviteCode is string
+            && get(invitePath(request.resource.data.inviteCode)).data.storeId == sid
+            && get(invitePath(request.resource.data.inviteCode)).data.usedBy == null
+            && get(invitePath(request.resource.data.inviteCode)).data.expiresAt > request.time)
+        );
+        allow update: if isOwner(sid) && uid != request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+          && request.resource.data.role in ['owner', 'staff'];
+        // オーナーはメンバーを外せる。スタッフは自分で抜けられる
+        allow delete: if (isOwner(sid) && uid != request.auth.uid)
+          || (signedIn() && uid == request.auth.uid && resource.data.role != 'owner');
+      }
+
+      match /products/{pid} {
+        allow read, write: if isMember(sid);
+      }
+      match /invoices/{iid} {
+        allow read, write: if isMember(sid);
+      }
+    }
+  }
+}

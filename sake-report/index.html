@@ -13,12 +13,63 @@
     <title>販売数量集計</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   </head>
-  <body>
+  <body class="state-loading">
     <header class="top">
-      <h1>販売数量集計 <small>Ca' del K</small></h1>
+      <h1>販売数量集計 <small id="store-name">Ca' del K</small></h1>
+      <span id="sync-status" class="sync" hidden></span>
     </header>
 
-    <main>
+    <!-- 読み込み中 -->
+    <section id="screen-loading" class="screen">
+      <div class="center muted">読み込み中…</div>
+    </section>
+
+    <!-- Firebase 未設定 -->
+    <section id="screen-config" class="screen">
+      <div class="card narrow">
+        <h2>初期設定が必要です</h2>
+        <p class="muted">Firebaseプロジェクトの設定値が <code>js/firebase-config.js</code> に入っていません。</p>
+      </div>
+    </section>
+
+    <!-- ログイン -->
+    <section id="screen-login" class="screen">
+      <div class="card narrow login">
+        <img src="icon.svg" alt="" width="72" height="72" />
+        <h2>Ca' del K 販売数量集計</h2>
+        <p class="muted">タノムの請求書から、酒類販売数量報告書の月別集計を作ります。</p>
+        <button class="btn primary wide" id="google-login">Googleでログイン</button>
+        <p class="error-text" id="login-error"></p>
+      </div>
+    </section>
+
+    <!-- 店舗への参加・作成 -->
+    <section id="screen-onboard" class="screen">
+      <div class="card narrow">
+        <h2>店舗に参加する</h2>
+        <p class="muted">オーナーから受け取った8文字の招待コードを入力してください。</p>
+        <form id="join-form" class="stack">
+          <input name="code" placeholder="例：K7QM-3XPA" autocomplete="off" autocapitalize="characters" inputmode="text" maxlength="12" required />
+          <button class="btn primary wide">参加する</button>
+          <p class="error-text" id="join-error"></p>
+        </form>
+      </div>
+      <div class="card narrow">
+        <h2>新しく店舗を作る</h2>
+        <p class="muted">オーナーの方はこちら。タノムの商品一覧（546件）が商品マスタとして登録されます。</p>
+        <form id="create-form" class="stack">
+          <input name="name" placeholder="店舗名（例：Wine Shop Ca' del K）" required />
+          <button class="btn wide">店舗を作成</button>
+          <p class="muted" id="create-progress"></p>
+          <p class="error-text" id="create-error"></p>
+        </form>
+      </div>
+      <div class="center"><button class="btn small" data-logout>別のアカウントでログイン</button></div>
+      <p class="center muted small-note" id="onboard-user"></p>
+    </section>
+
+    <!-- アプリ本体 -->
+    <main id="screen-app" class="screen">
       <!-- 取込 -->
       <section id="tab-import" class="tab active">
         <div class="card">
@@ -61,17 +112,40 @@
         <div id="unregistered"></div>
         <div class="card">
           <h2>商品マスタ <small id="product-count"></small></h2>
-          <p class="muted">タノムの商品一覧（2026年11月8日時点）を取り込み済みです。区分が違う商品は「編集」で直してください。</p>
-          <input id="product-search" type="search" placeholder="商品名で絞り込み" />
+          <p class="muted">タノムの商品一覧（2026年11月8日時点）を元にしています。区分が違う商品は「編集」で直してください。変更は店舗のメンバー全員に反映されます。</p>
+          <div class="row">
+            <input id="product-search" type="search" placeholder="商品名・コードで絞り込み" />
+            <button class="btn small primary" id="add-product">＋ 追加</button>
+          </div>
           <div id="product-list"></div>
+        </div>
+      </section>
+
+      <!-- 設定 -->
+      <section id="tab-settings" class="tab">
+        <div class="card">
+          <h2>アカウント</h2>
+          <p id="account-info"></p>
+          <button class="btn" data-logout>ログアウト</button>
+        </div>
+        <div class="card" id="members-card">
+          <h2>メンバー</h2>
+          <ul class="simple" id="member-list"></ul>
+          <div id="invite-area"></div>
+        </div>
+        <div class="card" id="migrate-card" hidden>
+          <h2>この端末のデータを移す</h2>
+          <p class="muted">ログイン機能を入れる前にこの端末で取り込んだ請求書が <b id="local-count"></b> 件あります。店舗のデータに移しますか？</p>
+          <button class="btn primary" id="migrate-btn">店舗のデータに移す</button>
+          <p class="muted" id="migrate-progress"></p>
         </div>
         <div class="card">
           <h2>バックアップ</h2>
-          <p class="muted">データはこの端末の中だけに保存されています。機種変更や別端末へ移すときに使います。</p>
+          <p class="muted">店舗の全データ（商品マスタ・請求書）をファイルに保存します。データ自体はクラウドに保存されているので、通常は不要です。</p>
           <div class="row">
             <button class="btn" id="backup-btn">バックアップを保存</button>
             <label class="btn file">
-              バックアップから復元
+              バックアップから取り込む
               <input id="restore-input" type="file" accept="application/json,.json" hidden />
             </label>
           </div>
@@ -79,10 +153,11 @@
       </section>
     </main>
 
-    <nav class="tabs">
+    <nav class="tabs" id="tabs">
       <button data-tab="import" class="on">取込</button>
       <button data-tab="report">集計</button>
       <button data-tab="products">商品<span id="unreg-badge" class="badge" hidden></span></button>
+      <button data-tab="settings">設定</button>
     </nav>
 
     <dialog id="product-dialog">

@@ -48,7 +48,35 @@ body {
 .top h1 { margin: 0; font-size: 17px; }
 .top small { font-weight: normal; opacity: .8; margin-left: 6px; }
 
-main { max-width: 960px; margin: 0 auto; padding: 12px 16px; }
+main, .screen { max-width: 960px; margin: 0 auto; padding: 12px 16px; }
+
+/* 画面の切り替え（body の state-xxx） */
+.screen, nav.tabs { display: none; }
+.state-loading #screen-loading,
+.state-config #screen-config,
+.state-login #screen-login,
+.state-onboard #screen-onboard,
+.state-app #screen-app { display: block; }
+.state-app nav.tabs { display: flex; }
+body:not(.state-app) { padding-bottom: 24px; }
+
+.center { text-align: center; margin: 16px 0; }
+.card.narrow { max-width: 440px; margin-left: auto; margin-right: auto; }
+.card.login { text-align: center; padding: 28px 20px; margin-top: 8vh; }
+.card.login img { border-radius: 16px; }
+.btn.wide { width: 100%; min-height: 48px; font-weight: 600; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.stack input { width: 100%; }
+#join-form input { font-size: 20px; letter-spacing: .12em; text-align: center; text-transform: uppercase; }
+.error-text { color: var(--danger); font-size: 13px; margin: 0; min-height: 1em; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sync { font-size: 12px; background: rgba(255,255,255,.18); padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+.invite { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+.invite code { font-size: 18px; font-weight: 700; letter-spacing: .1em; }
+.invite small { flex: 1; }
+#invite-area > .btn { margin-top: 8px; }
+#product-search { flex: 1; margin-bottom: 0; min-width: 0; }
+#tab-products .row { margin-bottom: 8px; flex-wrap: nowrap; }
 .tab { display: none; }
 .tab.active { display: block; }
 
@@ -149,7 +177,7 @@ table.report { border-collapse: separate; border-spacing: 0; font-size: 13px; wi
 
 nav.tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
-  display: flex; background: var(--card); border-top: 1px solid var(--line);
+  background: var(--card); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
 nav.tabs button {

@@ -1,6 +1,6 @@
 // 月別集計（年度は4月〜翌3月）
 import { CATEGORY_ORDER, categoryFor, bottlesOf } from './master.js';
-import { findProduct } from './store.js';
+import { findProduct } from './cloud-store.js';
 
 export const UNCLASSIFIED = '未登録の商品';
 

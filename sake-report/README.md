@@ -1,39 +1,62 @@
-# 販売数量集計（Ca' del K）サンプル
+# 販売数量集計（Ca' del K）
 
 タノムの請求書PDFを読み込み、酒類販売数量報告書用の月別集計（本数・リットル・売上）を出すPWA。
+Googleログインで使い、データは店舗（マスタアカウント）単位でクラウド（Firebase）に保存・共有する。
 
-## 起動（開発）
+## しくみ
+
+- **ログイン**：Firebase Authentication（Google）
+- **データ**：Cloud Firestore。`stores/{店舗}` の下に商品マスタ・請求書を保存。端末にもキャッシュされ、オフラインでも使える
+- **参加方法**：オーナーが「設定」で招待コード（8文字・1回限り・7日間有効）を発行 → スタッフがGoogleでログインしてコードを入力
+- **権限**：`firestore.rules`。店舗のメンバー以外は読み書き不可。招待コードなしでは参加不可。テストは `tests/rules.test.mjs`
+- **公開**：Firebase Hosting（`firebase.json` の `hosting.public` が `sake-report/`）
+
+## 開発
 
 ```bash
-cd /Users/kokubunkyoutarou/Development/ca.del.k && python3 -m http.server 8765
+cd /Users/kokubunkyoutarou/Development/ca.del.k && npm install
 ```
 
-http://localhost:8765/sake-report/ を開く。サンプルPDFは `../samples/`。
+エミュレータ（要Java: `brew install openjdk@21`）:
+
+```bash
+cd /Users/kokubunkyoutarou/Development/ca.del.k && JAVA_HOME=/opt/homebrew/opt/openjdk@21 npx firebase emulators:start --only auth,firestore --project demo-cadelk
+```
+
+別ターミナルで `python3 -m http.server 8765` を実行し、http://localhost:8765/sake-report/?emu を開く（`?emu` でエミュレータに接続）。
+
+セキュリティルールのテスト（エミュレータ起動中）:
+
+```bash
+cd /Users/kokubunkyoutarou/Development/ca.del.k && npm run test:rules
+```
 
 ## 構成
 
 | ファイル | 役割 |
 |---|---|
+| `js/firebase-config.js` | Firebaseプロジェクトの設定値（公開情報） |
+| `js/firebase.js` | 初期化・Googleログイン |
+| `js/account.js` | 店舗作成・招待コード・メンバー |
+| `js/cloud-store.js` | 商品マスタ・請求書の同期（Firestore） |
 | `js/invoice-parser.js` | 請求書PDF → 明細（pdf.js の文字座標から表の列を判定） |
 | `js/normalize.js` | 商品名の正規化（化けた国旗絵文字・【キャンペーン】表記を除去） |
 | `js/master.js` | 酒類品目・報告表区分、容量の推測、ケース→本数換算 |
 | `js/aggregate.js` | 年度（4月〜翌3月）の月別集計 |
-| `js/store.js` | 端末内保存（localStorage）・バックアップ |
-| `js/app.js` | 画面 |
+| `js/local-store.js` | 旧バージョン（端末内保存）のデータ読み出し・移行用 |
+| `data/tanomu-products.json` | 商品マスタの初期データ |
 
 ## 商品マスタの初期データ
 
 `data/tanomu-products.json` はタノムの商品一覧（発注側画面、2026-11-08取得、546件）から作成。
-公開リポジトリのため、卸価格・在庫数は含めていない。
-「リキュール・その他」等のカテゴリは、商品ごとに酒税法の品目（スピリッツ・ウイスキー・甘味果実酒・ビールなど）へ手で振り分けた。
-アプリ起動時に、まだ取り込んでいない商品だけをマスタへ追加する（ユーザーが編集・削除した商品は上書きしない）。
+卸価格・在庫数は含めていない。「リキュール・その他」等は商品ごとに酒税法の品目へ手で振り分けた。
+店舗作成時にオーナーの端末から一度だけ Firestore に登録される。
 
 ## 入力元を増やすとき（タノムCSVなど）
 
-CSVを `store.saveInvoice()` が受け取る明細形式（`date, code, rawName, name, key, qty, unit, amount…`）に変換する読み込み部分を1つ追加すれば、商品マスタと集計はそのまま使える。
+CSVを `cloud-store.saveInvoice()` が受け取る形式（`invoiceNo, invoiceDate, customer, total, lines[]`）に変換する読み込み部分を追加すれば、商品マスタと集計はそのまま使える。
 
 ## 未対応・今後
 
 - 在庫数・在庫金額（仕入データの取込が必要）
-- 端末間のデータ共有（現状は端末内保存＋バックアップファイル）
 - iPhoneでは「共有」から直接取り込めないため、PDFを「ファイル」に保存してから選ぶ
