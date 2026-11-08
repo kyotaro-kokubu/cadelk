@@ -6,7 +6,7 @@ import { configured, signInWithGoogle, watchAuth, logout } from './firebase.js';
 import { KINDS, categoryFor, guessProduct, isNonProductName } from './master.js';
 import { isTanomuCsv, parseTanomuCsv } from './csv-parser.js';
 import { isTanomuProductCsv, parseTanomuProductCsv, planMasterUpdate } from './product-csv.js';
-import { aggregate, breakdown, fiscalYears, fiscalYearOf, UNCLASSIFIED } from './aggregate.js';
+import { aggregate, breakdown, classifyLine, fiscalYears, fiscalYearOf, UNCLASSIFIED } from './aggregate.js';
 import { nameKey, cleanName } from './normalize.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -165,10 +165,11 @@ let renderQueued = false;
 function scheduleRender() {
   if (renderQueued) return;
   renderQueued = true;
-  requestAnimationFrame(() => {
+  // requestAnimationFrame は画面が裏にあると止まるため、setTimeout でまとめて描画する
+  setTimeout(() => {
     renderQueued = false;
     render();
-  });
+  }, 0);
 }
 
 // ---------- 取込 ----------
@@ -353,6 +354,7 @@ $('#import-results').addEventListener('click', async (e) => {
 });
 
 const openMonths = new Set();
+const openInvoices = new Set();
 function renderInvoiceList() {
   const invs = Object.values(store.getState().invoices).sort(
     (a, b) => (b.invoiceDate || '').localeCompare(a.invoiceDate || '') || b.invoiceNo.localeCompare(a.invoiceNo),
@@ -377,32 +379,90 @@ function renderInvoiceList() {
       const total = list.reduce((s, i) => s + (i.total || 0), 0);
       return `<details class="month" data-month="${esc(m)}" ${openMonths.has(m) ? 'open' : ''}>
         <summary><span class="m-label">${label}</span><span class="m-meta">${list.length}件 ／ ¥${fmt(total)}</span></summary>
-        <ul class="simple">${list
+        <div class="inv-list">${list
           .map(
-            (i) => `<li><div><b>${esc((i.invoiceDate || '').slice(5))}</b> ${esc(i.customer)} 様<br><small class="muted">No.${esc(
+            (i) => `<details class="inv" data-inv="${esc(i.invoiceNo)}" ${openInvoices.has(i.invoiceNo) ? 'open' : ''}>
+            <summary><div class="inv-head"><b>${esc((i.invoiceDate || '').slice(5))}</b> ${esc(i.customer)} 様<br><small class="muted">No.${esc(
               i.invoiceNo,
-            )} ／ ¥${fmt(i.total)}${i.importedByName ? ` ／ ${esc(i.importedByName)}` : ''}</small></div>
-            <button class="btn small" data-del-invoice="${esc(i.invoiceNo)}">削除</button></li>`,
+            )} ／ ${i.lineCount ?? ''}明細 ／ ¥${fmt(i.total)}（税込）${i.importedByName ? ` ／ ${esc(i.importedByName)}` : ''}</small></div></summary>
+            <div class="inv-body">${openInvoices.has(i.invoiceNo) ? invoiceBody(i) : ''}</div>
+          </details>`,
           )
-          .join('')}</ul>
+          .join('')}</div>
       </details>`;
     })
     .join('');
 }
+
+// 請求書1件の明細（開いたときだけ描画）
+function invoiceBody(inv) {
+  const lines = store
+    .getState()
+    .lines.filter((l) => l.invoiceNo === inv.invoiceNo)
+    .sort((a, b) => (a.lineNo || 0) - (b.lineNo || 0));
+  const byRate = new Map();
+  for (const l of lines) byRate.set(l.taxRate || 0, (byRate.get(l.taxRate || 0) || 0) + (l.amount || 0));
+  const subtotal = lines.reduce((s, l) => s + (l.amount || 0), 0);
+  const taxes = [...byRate.entries()].filter(([r]) => r).map(([r, sub]) => [r, Math.floor((sub * r) / 100)]);
+  const items = lines
+    .map((l) => {
+      const c = classifyLine(l, 'category');
+      const p = c?.product;
+      let tag;
+      if (!c) tag = '<span class="chip">集計対象外</span>';
+      else if (!p) tag = `<button class="chip warn" data-inv-register="${esc(l.id)}">未登録 → 登録</button>`;
+      else tag = `<button class="chip ok" data-inv-edit="${esc(p.id)}">${esc(c.rowName)}</button>`;
+      const conv = c && /ケース/.test(l.unit || '') && c.bottles !== l.qty ? `（${fmt(c.bottles)}本）` : '';
+      return `<li>
+        <div class="ln-name">${esc(l.name)}</div>
+        <div class="ln-meta"><span>${esc((l.date || '').slice(5))}</span><span>${l.qty}${esc(l.unit || '')}${conv}</span><span>¥${
+          fmt(l.amount) || 0
+        }</span>${l.taxRate === 8 ? '<span>8%</span>' : ''}${tag}</div>
+      </li>`;
+    })
+    .join('');
+  return `
+    <ul class="lines">${items}</ul>
+    <dl class="inv-sum">
+      <dt>小計（税抜）</dt><dd>¥${fmt(subtotal) || 0}</dd>
+      ${taxes.map(([r, t]) => `<dt>消費税（${r}%）</dt><dd>¥${fmt(t) || 0}</dd>`).join('')}
+      <dt class="grand">請求額（税込）</dt><dd class="grand">¥${fmt(inv.total) || 0}</dd>
+    </dl>
+    <div class="row end"><button class="btn small danger" data-del-invoice="${esc(inv.invoiceNo)}">この請求書の取込を削除</button></div>`;
+}
+
 $('#invoice-list').addEventListener(
   'toggle',
   (e) => {
-    const m = e.target.dataset?.month;
+    const el = e.target;
+    const no = el.dataset?.inv;
+    if (no) {
+      if (el.open) {
+        openInvoices.add(no);
+        const inv = store.getState().invoices[no];
+        if (inv) el.querySelector('.inv-body').innerHTML = invoiceBody(inv);
+      } else openInvoices.delete(no);
+      return;
+    }
+    const m = el.dataset?.month;
     if (!m) return;
-    if (e.target.open) openMonths.add(m);
+    if (el.open) openMonths.add(m);
     else openMonths.delete(m);
   },
   true,
 );
 $('#invoice-list').addEventListener('click', (e) => {
-  const no = e.target.dataset?.delInvoice;
+  const b = e.target.closest('button');
+  if (!b) return;
+  const no = b.dataset.delInvoice;
   if (no && confirm(`請求書 ${no} の取込を取り消しますか？（店舗の全員から見えなくなります）`)) {
+    openInvoices.delete(no);
     store.deleteInvoice(no).catch(fail);
+  } else if (b.dataset.invEdit) {
+    openProductDialog({ product: store.getState().products.find((p) => p.id === b.dataset.invEdit) });
+  } else if (b.dataset.invRegister) {
+    const line = store.getState().lines.find((l) => l.id === b.dataset.invRegister);
+    if (line) openProductDialog({ fromLine: line });
   }
 });
 

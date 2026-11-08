@@ -241,3 +241,23 @@ ul.plain { margin: 0; padding-left: 1.2em; font-size: 14px; line-height: 1.8; }
 #product-csv-card .btn.file { width: auto; font-weight: normal; min-height: 40px; }
 
 .btn[disabled] { opacity: .45; cursor: default; }
+
+/* 取込済み請求書の明細 */
+.inv-list { margin-bottom: 8px; }
+details.inv { border-top: 1px solid var(--line); }
+details.inv > summary { list-style: none; cursor: pointer; padding: 8px 2px 8px 18px; position: relative; overflow-wrap: anywhere; }
+details.inv > summary::-webkit-details-marker { display: none; }
+details.inv > summary::before { content: '▸'; position: absolute; left: 2px; top: 8px; color: var(--muted); }
+details.inv[open] > summary::before { content: '▾'; }
+.inv-body { padding: 0 0 10px; }
+.inv-table td.nm { text-align: left; white-space: normal; min-width: 12em; max-width: 22em; }
+.inv-table td.nm div { margin-top: 2px; }
+.inv-table td:first-child, .inv-table th:first-child { text-align: left; }
+.inv-table th:nth-child(2) { text-align: left; }
+.inv-table tfoot td { font-weight: 600; }
+.inv-table tfoot td:first-child { text-align: right; }
+.inv-table tfoot tr.grand td { font-weight: 800; border-bottom: 0; }
+dl.inv-sum { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 8px 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; }
+dl.inv-sum dt { color: var(--muted); text-align: right; }
+dl.inv-sum dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+dl.inv-sum .grand { color: var(--text); font-weight: 800; font-size: 14px; }
