@@ -510,26 +510,69 @@ function renderProducts() {
   const raw = ($('#product-search').value || '').trim();
   const q = nameKey(raw);
   const all = store.getState().products;
+  const reviewCount = all.filter((p) => p.needsReview).length;
+  $('#review-count').textContent = reviewCount ? reviewCount : '';
   const products = all
+    .filter((p) => productView.filter !== 'review' || p.needsReview)
+    .filter((p) => !productView.kind || p.kind === productView.kind)
     .filter((p) => !q || (p.keys || []).some((k) => k.includes(q)) || nameKey(p.name).includes(q) || p.code === raw)
     .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
-  const LIMIT = 100;
-  $('#product-count').textContent = q ? `${products.length}件該当 ／ 全${all.length}件` : `全${all.length}件`;
+  const filtered = q || productView.filter !== 'all' || productView.kind;
+  $('#product-count').textContent = filtered ? `${products.length}件該当 ／ 全${all.length}件` : `全${all.length}件`;
+
+  // 100件ずつのページ送り
+  const pages = Math.max(1, Math.ceil(products.length / PAGE_SIZE));
+  productView.page = Math.min(productView.page, pages - 1);
+  const from = productView.page * PAGE_SIZE;
+  const pageItems = products.slice(from, from + PAGE_SIZE);
+  const pager =
+    pages > 1
+      ? `<div class="pager">
+          <button class="btn small" data-page="prev" ${productView.page === 0 ? 'disabled' : ''}>‹ 前へ</button>
+          <span>${from + 1}〜${from + pageItems.length}件目 ／ ${products.length}件</span>
+          <button class="btn small" data-page="next" ${productView.page >= pages - 1 ? 'disabled' : ''}>次へ ›</button>
+        </div>`
+      : '';
   $('#product-list').innerHTML = products.length
-    ? `<ul class="simple">${products
-        .slice(0, LIMIT)
+    ? `${pager}<ul class="simple">${pageItems
         .map(
           (p) => `<li><div>${p.needsReview ? '<span class="chip warn">要確認</span> ' : ''}${esc(p.name)}<br><small class="muted">${p.volumeMl}ml ／ ${esc(p.kind)} ／ ${esc(
             categoryFor(p.kind, p.volumeMl),
           )}${p.caseSize ? ` ／ 入数${p.caseSize}` : ''}${p.code ? ` ／ ${esc(p.code)}` : ''}</small></div>
           <button class="btn small" data-edit="${esc(p.id)}">編集</button></li>`,
         )
-        .join('')}</ul>${
-        products.length > LIMIT ? `<p class="muted">先頭${LIMIT}件を表示中。商品名やコードで絞り込んでください。</p>` : ''
-      }`
+        .join('')}</ul>${pager}`
     : `<p class="muted">${store.getState().ready.products ? '該当する商品はありません' : '読み込み中…'}</p>`;
 }
-$('#product-search').addEventListener('input', renderProducts);
+
+const PAGE_SIZE = 100;
+const productView = { filter: 'all', kind: '', page: 0 };
+$('#product-kind').innerHTML =
+  '<option value="">すべての品目</option>' + KINDS.map((k) => `<option>${k}</option>`).join('');
+$('#product-search').addEventListener('input', () => {
+  productView.page = 0;
+  renderProducts();
+});
+$('#product-kind').addEventListener('change', (e) => {
+  productView.kind = e.target.value;
+  productView.page = 0;
+  renderProducts();
+});
+$('#product-filter').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  productView.filter = b.dataset.v;
+  productView.page = 0;
+  b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  renderProducts();
+});
+$('#product-list').addEventListener('click', (e) => {
+  const dir = e.target.closest('[data-page]')?.dataset.page;
+  if (!dir) return;
+  productView.page += dir === 'next' ? 1 : -1;
+  renderProducts();
+  $('#product-list').closest('.card').scrollIntoView({ block: 'start' });
+});
 $('#add-product').addEventListener('click', () => openProductDialog({}));
 $('#tab-products').addEventListener('click', (e) => {
   const b = e.target.closest('button');

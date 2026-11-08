@@ -77,6 +77,14 @@ body:not(.state-app) { padding-bottom: 24px; }
 #invite-area > .btn { margin-top: 8px; }
 #product-search { flex: 1; margin-bottom: 0; min-width: 0; }
 #tab-products .row { margin-bottom: 8px; flex-wrap: nowrap; }
+#tab-products .row.filters { flex-wrap: wrap; }
+#product-kind { flex: 1; min-width: 140px; }
+.seg .count:not(:empty) {
+  display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 2px; border-radius: 99px;
+  background: var(--warn); color: #fff; font-size: 11px; line-height: 18px;
+}
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; font-size: 13px; color: var(--muted); }
+.pager .btn[disabled] { opacity: .4; cursor: default; }
 .tab { display: none; }
 .tab.active { display: block; }
 

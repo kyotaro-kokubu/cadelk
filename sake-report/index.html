@@ -118,6 +118,13 @@
             <input id="product-search" type="search" placeholder="商品名・コードで絞り込み" />
             <button class="btn small primary" id="add-product">＋ 追加</button>
           </div>
+          <div class="row filters">
+            <div class="seg" id="product-filter">
+              <button data-v="all" class="on">すべて</button>
+              <button data-v="review">要確認 <span id="review-count" class="count"></span></button>
+            </div>
+            <select id="product-kind" aria-label="品目で絞り込み"></select>
+          </div>
           <div id="product-list"></div>
         </div>
       </section>
