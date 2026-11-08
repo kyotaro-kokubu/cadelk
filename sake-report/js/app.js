@@ -16,7 +16,7 @@ const fmt = (n, digits = 0) =>
   n ? n.toLocaleString('ja-JP', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '';
 
 let pending = []; // 取込前の請求書
-const ui = { metric: 'bottles', mode: 'category', fy: null, drill: null, tableScroll: null, pageScroll: 0 };
+const ui = { metric: 'bottles', mode: 'category', tax: loadPref('tax', 'excl'), fy: null, drill: null, tableScroll: null, pageScroll: 0 };
 const session = { user: null, storeId: null, member: null, stopMembers: null };
 
 function fail(e) {
@@ -469,11 +469,26 @@ $('#invoice-list').addEventListener('click', (e) => {
 // ---------- 集計 ----------
 $('#metric-seg').addEventListener('click', (e) => setSeg(e, 'metric'));
 $('#mode-seg').addEventListener('click', (e) => setSeg(e, 'mode'));
+$('#tax-seg').addEventListener('click', (e) => setSeg(e, 'tax'));
+function loadPref(k, def) {
+  try {
+    return localStorage.getItem(`cadelk.pref.${k}`) || def;
+  } catch {
+    return def;
+  }
+}
+function savePref(k, v) {
+  try {
+    localStorage.setItem(`cadelk.pref.${k}`, v);
+  } catch {}
+}
+const taxLabel = () => (ui.tax === 'incl' ? '税込' : '税抜');
 function setSeg(e, key) {
   const b = e.target.closest('button');
   if (!b) return;
   ui[key] = b.dataset.v;
   if (key === 'mode') ui.drill = null; // 行の意味が変わるので内訳を閉じる
+  if (key === 'tax') savePref('tax', ui.tax);
   b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
   renderReport();
 }
@@ -496,7 +511,9 @@ function renderReport() {
     .map((y) => `<option value="${y}" ${y === ui.fy ? 'selected' : ''}>${y}年度（${y}/4〜${y + 1}/3）</option>`)
     .join('');
 
-  const agg = aggregate(lines, ui.fy, ui.mode);
+  $('#tax-seg').hidden = ui.metric !== 'sales';
+  $('#tax-seg').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === ui.tax));
+  const agg = aggregate(lines, ui.fy, ui.mode, ui.tax);
   const digits = ui.metric === 'liters' ? 2 : 0;
   const val = (t) => fmt(t[ui.metric], digits);
   const mLabel = (m) => {
@@ -539,7 +556,7 @@ function renderReport() {
           .join('')}${cell(agg.total, '', '', 'sum')}</tr></tfoot>
       </table>
     </div>
-    <p class="muted small-note">数字や見出しをタップすると内訳を確認できます。売上は税抜の明細金額です。${
+    <p class="muted small-note">数字や見出しをタップすると内訳を確認できます。売上は明細金額の合計で、「税込」は明細ごとの税率で計算します（請求書の消費税とは1円単位でずれることがあります）。${
       agg.rows.some((r) => r.name === UNCLASSIFIED && r.total.bottles)
         ? '「未登録の商品」は登録すると区分に振り分けられます。'
         : ''
@@ -560,9 +577,9 @@ function renderReport() {
 // ---------- 内訳 ----------
 function renderDrill(lines, mLabel) {
   const d = ui.drill;
-  const b = breakdown(lines, ui.fy, ui.mode, d);
+  const b = breakdown(lines, ui.fy, ui.mode, d, ui.tax);
   const invoices = store.getState().invoices;
-  const sumText = (t) => `${fmt(t.bottles) || 0}本 ／ ${fmt(t.liters, 2) || '0.00'}L ／ ¥${fmt(t.sales) || 0}`;
+  const sumText = (t) => `${fmt(t.bottles) || 0}本 ／ ${fmt(t.liters, 2) || '0.00'}L ／ ¥${fmt(t.sales) || 0}（${taxLabel()}）`;
   const where = [
     d.row || (ui.mode === 'kind' ? 'すべての品目' : 'すべての区分'),
     d.month ? `${d.month.slice(0, 4)}年${Number(d.month.slice(5))}月` : `${ui.fy}年度（${ui.fy}/4〜${ui.fy + 1}/3）`,
@@ -593,7 +610,7 @@ function renderDrill(lines, mLabel) {
         </summary>
         <div class="table-wrap inner">
           <table class="lines-table">
-            <thead><tr><th>取引日</th><th>取引先</th><th>請求番号</th><th>数量</th><th>本数</th><th>金額(税抜)</th></tr></thead>
+            <thead><tr><th>取引日</th><th>取引先</th><th>請求番号</th><th>数量</th><th>本数</th><th>金額(${taxLabel()})</th></tr></thead>
             <tbody>${g.items
               .map(
                 (it) => `<tr><td>${esc(it.line.date.slice(5))}</td><td class="cust">${esc(
@@ -639,10 +656,10 @@ $('#report').addEventListener('click', (e) => {
 });
 
 $('#csv-btn').addEventListener('click', () => {
-  const agg = aggregate(store.getState().lines, ui.fy, ui.mode);
-  const label = { bottles: '本数', liters: 'リットル', sales: '売上(税抜)' }[ui.metric];
+  const agg = aggregate(store.getState().lines, ui.fy, ui.mode, ui.tax);
+  const label = { bottles: '本数', liters: 'リットル', sales: `売上(${taxLabel()})` }[ui.metric];
   const rows = [[`${ui.fy}年度 ${label}`, ...agg.months, '合計']];
-  const v = (t) => (ui.metric === 'liters' ? t[ui.metric].toFixed(2) : t[ui.metric]);
+  const v = (t) => (ui.metric === 'liters' ? t[ui.metric].toFixed(2) : Math.round(t[ui.metric]));
   for (const r of agg.rows) rows.push([r.name, ...agg.months.map((m) => v(r.months[m])), v(r.total)]);
   rows.push(['合計', ...agg.months.map((m) => v(agg.monthTotals[m])), v(agg.total)]);
   const csv = '﻿' + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');

@@ -197,7 +197,8 @@ nav.tabs button.on { color: var(--accent); font-weight: 700; }
   display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 99px;
   background: var(--warn); color: #fff; font-size: 11px; line-height: 18px;
 }
-.badge[hidden] { display: none; }
+.badge[hidden],
+.seg[hidden] { display: none; }
 
 dialog {
   border: 0; border-radius: 14px; padding: 0; width: min(480px, calc(100vw - 32px));

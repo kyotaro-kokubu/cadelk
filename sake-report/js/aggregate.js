@@ -24,25 +24,31 @@ export function fiscalYears(lines) {
   return [...set].sort((a, b) => b - a);
 }
 
+// 売上：明細の金額は税抜。tax='incl' のときは明細ごとの税率（不明なら10%）で税込にする
+export function salesOf(l, tax = 'excl') {
+  const a = Number(l.amount) || 0;
+  return tax === 'incl' ? a * (1 + (Number(l.taxRate) || 10) / 100) : a;
+}
+
 // 明細1行を集計上どう扱うか（集計表と内訳で同じ判定を使う）
 // 戻り値 null = 集計対象外（送料など）
-export function classifyLine(l, mode = 'category') {
+export function classifyLine(l, mode = 'category', tax = 'excl') {
   const p = findProduct(l);
   if (isExcluded(l, p)) return null;
   const rowName = !p ? UNCLASSIFIED : mode === 'kind' ? p.kind : categoryFor(p.kind, p.volumeMl);
   const bottles = bottlesOf(l, p);
   const ml = p?.volumeMl ?? l.specMl ?? 0; // 未登録でもCSVの規格があればリットルを出す
-  return { product: p, rowName, bottles, liters: (bottles * ml) / 1000, sales: l.amount };
+  return { product: p, rowName, bottles, liters: (bottles * ml) / 1000, sales: salesOf(l, tax) };
 }
 
 // 内訳：条件（年度・行・月）に当てはまる明細を、商品ごとにまとめる
-export function breakdown(lines, fy, mode, { row = null, month = null } = {}) {
+export function breakdown(lines, fy, mode, { row = null, month = null } = {}, tax = 'excl') {
   const groups = new Map();
   const total = { bottles: 0, liters: 0, sales: 0 };
   for (const l of lines) {
     if (fiscalYearOf(l.date) !== fy) continue;
     if (month && l.date.slice(0, 7) !== month) continue;
-    const c = classifyLine(l, mode);
+    const c = classifyLine(l, mode, tax);
     if (!c || (row && c.rowName !== row)) continue;
     const gk = c.product ? `p:${c.product.id}` : `k:${l.key}`;
     if (!groups.has(gk)) {
@@ -72,7 +78,7 @@ export function breakdown(lines, fy, mode, { row = null, month = null } = {}) {
 }
 
 // mode: 'category'（報告表の容量区分） | 'kind'（酒類の品目）
-export function aggregate(lines, fy, mode = 'category') {
+export function aggregate(lines, fy, mode = 'category', tax = 'excl') {
   const months = monthsOfFiscalYear(fy);
   const rows = new Map();
   const ensure = (name) => {
@@ -93,13 +99,13 @@ export function aggregate(lines, fy, mode = 'category') {
   for (const l of lines) {
     if (fiscalYearOf(l.date) !== fy) continue;
     const month = l.date.slice(0, 7);
-    const c = classifyLine(l, mode);
+    const c = classifyLine(l, mode, tax);
     if (!c) continue; // 送料・クール便など
-    const { rowName, bottles, liters } = c;
+    const { rowName, bottles, liters, sales } = c;
     const add = (t) => {
       t.bottles += bottles;
       t.liters += liters;
-      t.sales += l.amount;
+      t.sales += sales;
     };
     const row = ensure(rowName);
     add(row.months[month]);
