@@ -12,7 +12,7 @@ import {
   serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { db } from './firebase.js';
-import { nameKey, cleanName } from './normalize.js';
+import { nameKey, cleanName, looseKey } from './normalize.js';
 
 export const SEED_VERSION = 1;
 
@@ -22,6 +22,7 @@ let unsub = [];
 const cache = { products: [], invoices: {}, lines: [], store: null, ready: { products: false, invoices: false } };
 let keyIndex = new Map();
 let codeIndex = new Map();
+let looseIndex = new Map();
 let notify = () => {};
 
 export function start(sid, currentUser, onChange) {
@@ -68,8 +69,17 @@ export function stop() {
 function rebuildIndex() {
   keyIndex = new Map();
   codeIndex = new Map();
+  looseIndex = new Map();
   for (const p of cache.products) {
-    for (const k of p.keys || []) if (!keyIndex.has(k)) keyIndex.set(k, p);
+    for (const k of p.keys || []) {
+      if (!keyIndex.has(k)) keyIndex.set(k, p);
+      // 年違い表記を無視したキー。容量・品目が食い違う候補が複数あるときは使わない
+      const lk = looseKey(k);
+      if (lk.length < 4) continue;
+      const prev = looseIndex.get(lk);
+      if (prev === undefined) looseIndex.set(lk, p);
+      else if (prev && (prev.volumeMl !== p.volumeMl || prev.kind !== p.kind)) looseIndex.set(lk, null);
+    }
     if (p.code && !codeIndex.has(p.code)) codeIndex.set(p.code, p);
   }
 }
@@ -77,7 +87,9 @@ function rebuildIndex() {
 export const getState = () => cache;
 
 export function findProduct(line) {
-  return (line.code && codeIndex.get(line.code)) || keyIndex.get(line.key) || null;
+  return (
+    (line.code && codeIndex.get(line.code)) || keyIndex.get(line.key) || looseIndex.get(looseKey(line.key)) || null
+  );
 }
 
 // ---- 商品マスタ ----
@@ -131,6 +143,8 @@ export function saveInvoice(inv) {
     importedAt: inv.importedAt || new Date().toISOString(),
     importedBy: user.uid,
     importedByName: user.displayName || user.email || '',
+    source: inv.source || 'pdf',
+    customerCode: inv.customerCode || '',
     lines: inv.lines,
   });
 }

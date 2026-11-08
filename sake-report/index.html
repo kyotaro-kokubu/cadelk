@@ -73,11 +73,11 @@
       <!-- 取込 -->
       <section id="tab-import" class="tab active">
         <div class="card">
-          <h2>請求書PDFを取り込む</h2>
-          <p class="muted">タノムの「請求内容の詳細」→ダウンロードで保存したPDFを選んでください。複数まとめて選べます。</p>
+          <h2>請求書を取り込む</h2>
+          <p class="muted">タノムの請求書PDF（「請求内容の詳細」→ダウンロード）か、請求CSV（期間を指定して一括ダウンロード）を選んでください。複数まとめて選べます。同じ請求番号は二重に取り込まれません。</p>
           <label class="btn primary file">
-            PDFを選ぶ
-            <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden />
+            PDF・CSVを選ぶ
+            <input id="pdf-input" type="file" accept="application/pdf,.pdf,text/csv,.csv" multiple hidden />
           </label>
         </div>
         <div id="import-results"></div>

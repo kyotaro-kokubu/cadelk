@@ -31,6 +31,18 @@ export function nameKey(raw) {
     .toLowerCase();
 }
 
+// ヴィンテージ表記（VT22 / 2022 / '23 / 24-25 / NV / BackVT21）や【】注記を無視した照合キー。
+// 同じ銘柄の年違いは容量・品目が同じなので、数量集計上は同一商品として扱ってよい。
+export function looseKey(raw) {
+  return nameKey(raw)
+    .replace(/\([^)]*\)/g, '')
+    .replace(/(back)?vt\.?\d{2,4}(\/\d{2,4})?/g, '')
+    .replace(/[‘'’]\d{2}/g, '')
+    .replace(/(19|20)\d{2}([\/\-](19|20)?\d{2})?/g, '')
+    .replace(/(?<![a-z])nv(?![a-z])/g, '')
+    .replace(/[・\/\-–_.,]/g, '');
+}
+
 // 「NL1-1 / 商品名」形式の商品コードを分離
 export function splitCode(text) {
   const m = text.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)\s*\/\s*(.+)$/s);

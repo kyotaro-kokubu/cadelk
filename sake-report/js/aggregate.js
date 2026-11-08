@@ -1,5 +1,5 @@
 // 月別集計（年度は4月〜翌3月）
-import { CATEGORY_ORDER, categoryFor, bottlesOf } from './master.js';
+import { CATEGORY_ORDER, categoryFor, bottlesOf, isExcluded } from './master.js';
 import { findProduct } from './cloud-store.js';
 
 export const UNCLASSIFIED = '未登録の商品';
@@ -47,9 +47,11 @@ export function aggregate(lines, fy, mode = 'category') {
     if (fiscalYearOf(l.date) !== fy) continue;
     const month = l.date.slice(0, 7);
     const p = findProduct(l);
+    if (isExcluded(l, p)) continue; // 送料・クール便など
     const rowName = !p ? UNCLASSIFIED : mode === 'kind' ? p.kind : categoryFor(p.kind, p.volumeMl);
     const bottles = bottlesOf(l, p);
-    const liters = p ? (bottles * p.volumeMl) / 1000 : 0;
+    const ml = p?.volumeMl ?? l.specMl ?? 0; // 未登録でもCSVの規格があればリットルを出す
+    const liters = (bottles * ml) / 1000;
     const add = (t) => {
       t.bottles += bottles;
       t.liters += liters;

@@ -13,7 +13,18 @@ export const KINDS = [
   '焼酎',
   'その他の醸造酒',
   '酒類以外',
+  '集計対象外',
 ];
+
+// 送料・手数料など、商品ではない明細（数量・売上の集計から除く）
+const NON_PRODUCT_RE = /^(送料|クール便|配送料|運賃|代引|手数料|振込手数料|値引|割引|調整)/;
+export function isNonProductName(name) {
+  return NON_PRODUCT_RE.test(String(name || '').trim());
+}
+export function isExcluded(line, product) {
+  if (product) return product.kind === '集計対象外';
+  return isNonProductName(line.name);
+}
 
 // 坂田さんのExcel表の行の並び
 export const CATEGORY_ORDER = [
@@ -35,6 +46,7 @@ const SPIRITS = ['スピリッツ', 'ウイスキー', 'ブランデー', '焼�
 // 品目と容量から報告表の区分を決める
 export function categoryFor(kind, volumeMl) {
   const v = Number(volumeMl) || 0;
+  if (kind === '集計対象外') return '集計対象外';
   if (kind === '酒類以外') return 'ジュース';
   if (kind === 'ビール' || kind === '発泡酒') return 'ビール';
   if (kind === 'リキュール') return `リキュール${v}ml`;
@@ -48,19 +60,27 @@ export function categoryFor(kind, volumeMl) {
 }
 
 // 商品名から容量・品目を推測（新規登録時の初期値）
-export function guessProduct(name) {
+// taxRate: 酒類は必ず10%。8%（軽減税率）の明細は飲食料品＝酒類以外
+export function guessProduct(name, specMl, taxRate) {
   const n = name.normalize('NFKC');
   let volumeMl = 750;
-  if (/1\.5\s*[ℓlL]|マグナム|1500\s*ml/i.test(n)) volumeMl = 1500;
+  if (specMl) volumeMl = specMl; // CSVの「規格」があればそれを使う
+  else if (/1\.5\s*[ℓlL]|マグナム|1500\s*ml/i.test(n)) volumeMl = 1500;
   else if (/(^|[^\d.])3\s*[ℓlL]|BIB|バッグ・?イン・?ボックス|3000\s*ml/i.test(n)) volumeMl = 3000;
   else if (/375\s*ml|ハーフ/i.test(n)) volumeMl = 375;
   else if (/200\s*ml|ミニ/i.test(n)) volumeMl = 200;
 
   let kind = '果実酒';
-  if (/ビール|IPA|エール|ラガー|ピルスナー/i.test(n)) kind = 'ビール';
-  else if (/グラッパ|ジン|ウォッカ|ラム|テキーラ/.test(n)) kind = 'スピリッツ';
-  else if (/リキュール|リモンチェッロ|アマーロ/.test(n)) kind = 'リキュール';
-  else if (/ジュース|ノンアル/.test(n)) kind = '酒類以外';
+  if (Number(taxRate) === 8 || /ビナグレ|ビネガー|ヴィネガー|バルサミコ|オイル|ジュース|ノンアル|モスト/.test(n)) kind = '酒類以外';
+  else if (/ビール|IPA|(?<!ピ)エール|ラガー|ピルスナー|エストレージャ|ダブルモルト|ダムレモン/i.test(n) || volumeMl === 330)
+    kind = 'ビール';
+  else if (/ウイスキー|ウィスキー/.test(n)) kind = 'ウイスキー';
+  else if (/グラッパ|ブランデー|コニャック|オルホ|カルヴァドス/.test(n)) kind = 'ブランデー';
+  else if (/(^|[^ァ-ヶ])ジン|ウォッカ|ラム(?!ブ)|テキーラ|メスカル/.test(n)) kind = 'スピリッツ';
+  else if (/リキュール|リモンチェッロ|リモネッロ|アマーロ|ミルト|リクリツィア/.test(n)) kind = 'リキュール';
+  else if (/フィノ|アモンティ|パロ・?コルタ|オロロソ|ペドロ・?ヒメネス|ペール・?クリーム|クリーム|マルサラ|ヴェルモット|ベルモット|ポート|シェリー|モスカテル|ラタフィア|Unusual/i.test(n))
+    kind = '甘味果実酒';
+  if (isNonProductName(n)) kind = '集計対象外';
 
   return { volumeMl, kind, caseSize: 6 };
 }

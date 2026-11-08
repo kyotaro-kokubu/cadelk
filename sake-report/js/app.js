@@ -3,7 +3,8 @@ import * as store from './cloud-store.js';
 import * as localStore from './local-store.js';
 import * as account from './account.js';
 import { configured, signInWithGoogle, watchAuth, logout } from './firebase.js';
-import { KINDS, categoryFor, guessProduct } from './master.js';
+import { KINDS, categoryFor, guessProduct, isNonProductName } from './master.js';
+import { isTanomuCsv, parseTanomuCsv } from './csv-parser.js';
 import { aggregate, fiscalYears, fiscalYearOf, UNCLASSIFIED } from './aggregate.js';
 import { nameKey, cleanName } from './normalize.js';
 
@@ -172,12 +173,20 @@ function scheduleRender() {
 $('#pdf-input').addEventListener('change', async (e) => {
   const files = [...e.target.files];
   e.target.value = '';
+  const add = (inv) => {
+    pending = pending.filter((p) => p.invoiceNo !== inv.invoiceNo);
+    pending.push(inv);
+  };
   for (const f of files) {
     try {
-      const inv = await parseInvoicePdf(await f.arrayBuffer());
-      inv.fileName = f.name;
-      pending = pending.filter((p) => p.invoiceNo !== inv.invoiceNo);
-      pending.push(inv);
+      if (/\.csv$/i.test(f.name) || f.type === 'text/csv') {
+        const text = await f.text();
+        if (!isTanomuCsv(text)) throw new Error('タノムの請求CSVとして読み取れませんでした');
+        parseTanomuCsv(text).forEach((inv) => add({ ...inv, fileName: f.name }));
+      } else {
+        const inv = await parseInvoicePdf(await f.arrayBuffer());
+        add({ ...inv, fileName: f.name, source: 'pdf' });
+      }
     } catch (err) {
       pending.push({ error: `${f.name}: ${err.message}` });
     }
@@ -187,8 +196,43 @@ $('#pdf-input').addEventListener('change', async (e) => {
 
 function lineStatus(l) {
   const p = store.findProduct(l);
+  if (!p && isNonProductName(l.name)) return '<span class="chip">集計対象外</span>';
   if (!p) return `<button class="chip warn" data-register="${esc(l.id)}">未登録 → 登録</button>`;
   return `<span class="chip ok">${esc(categoryFor(p.kind, p.volumeMl))}</span>`;
+}
+
+// 未登録の商品（同じ商品名は1つにまとめる。送料などは除く）
+function unregisteredOf(lines) {
+  const groups = new Map();
+  for (const l of lines) {
+    if (store.findProduct(l) || isNonProductName(l.name)) continue;
+    const g = groups.get(l.key) || { line: l, count: 0, bottles: 0 };
+    g.count++;
+    g.bottles += Number(l.qty) || 0;
+    groups.set(l.key, g);
+  }
+  return [...groups.values()].sort((a, b) => b.bottles - a.bottles);
+}
+
+// 未登録の商品を、規格（容量）と商品名からの推測でまとめて登録する
+async function bulkRegister(groups, btn) {
+  if (!confirm(`未登録の商品${groups.length}件を、規格（容量）と商品名から推測した区分でまとめて登録します。後から「商品」タブで直せます。よろしいですか？`))
+    return;
+  btn.disabled = true;
+  for (const [i, g] of groups.entries()) {
+    btn.textContent = `登録中 ${i + 1}/${groups.length}`;
+    const guess = guessProduct(g.line.rawName, g.line.specMl, g.line.taxRate);
+    await store.upsertProduct({
+      name: cleanName(g.line.rawName),
+      code: g.line.code || '',
+      volumeMl: guess.volumeMl,
+      caseSize: guess.caseSize,
+      kind: guess.kind,
+      keys: [g.line.key],
+      source: 'auto',
+      needsReview: true,
+    });
+  }
 }
 
 function renderPending() {
@@ -196,13 +240,20 @@ function renderPending() {
   const valid = pending.filter((p) => !p.error);
   const dupCount = valid.filter((p) => store.hasInvoice(p.invoiceNo)).length;
   const newCount = valid.length - dupCount;
+  const unreg = unregisteredOf(valid.flatMap((p) => p.lines));
+  const lineCount = valid.reduce((s, p) => s + p.lines.length, 0);
   const summary =
     valid.length > 1 || dupCount
       ? `<div class="card summary ${dupCount ? 'has-dup' : ''}">
-          <p><b>${valid.length}件</b>を読み込みました：新規 <b>${newCount}件</b>${
+          <p><b>${valid.length}件</b>（${lineCount}明細）を読み込みました：新規 <b>${newCount}件</b>${
             dupCount ? ` ／ <span class="warn-text">取込済み <b>${dupCount}件</b></span>` : ''
           }</p>
           ${dupCount ? '<p class="muted">取込済みの請求書は、そのままでは保存しません（二重計上の防止）。内容が変わった場合だけ「上書き保存」を押してください。</p>' : ''}
+          ${
+            unreg.length
+              ? `<p class="muted">商品マスタにない商品が <b>${unreg.length}件</b> あります（終売品など）。<button class="btn small" data-bulk-register>規格から一括登録</button></p>`
+              : ''
+          }
           <div class="row end">
             <button class="btn" data-discard-all>すべて取り消し</button>
             ${newCount ? `<button class="btn primary" data-commit-new>新規${newCount}件をまとめて保存</button>` : ''}
@@ -278,6 +329,9 @@ $('#import-results').addEventListener('click', async (e) => {
         await store.saveInvoice(p);
       }
       pending = pending.filter((p) => !fresh.includes(p));
+      render();
+    } else if ('bulkRegister' in t.dataset) {
+      await bulkRegister(unregisteredOf(pending.filter((p) => !p.error).flatMap((p) => p.lines)), t);
       render();
     } else if ('discardAll' in t.dataset) {
       pending = [];
@@ -431,17 +485,7 @@ $('#csv-btn').addEventListener('click', () => {
 });
 
 // ---------- 商品 ----------
-function unregisteredGroups() {
-  const groups = new Map();
-  for (const l of store.getState().lines) {
-    if (store.findProduct(l)) continue;
-    const g = groups.get(l.key) || { line: l, count: 0, bottles: 0 };
-    g.count++;
-    g.bottles += Number(l.qty) || 0;
-    groups.set(l.key, g);
-  }
-  return [...groups.values()].sort((a, b) => b.bottles - a.bottles);
-}
+const unregisteredGroups = () => unregisteredOf(store.getState().lines);
 
 function renderProducts() {
   const groups = store.getState().ready.products ? unregisteredGroups() : [];
@@ -453,6 +497,7 @@ function renderProducts() {
     ? `<div class="card attention">
         <h2>未登録の商品 <small>${groups.length}件</small></h2>
         <p class="muted">容量と品目を登録すると、集計に反映されます。</p>
+        <button class="btn small" data-bulk-register-all>規格から一括登録</button>
         <ul class="simple">${groups
           .map(
             (g) => `<li><div>${esc(g.line.name)}<br><small class="muted">${g.count}明細 ／ ${g.bottles}${esc(g.line.unit)}</small></div>
@@ -473,7 +518,7 @@ function renderProducts() {
     ? `<ul class="simple">${products
         .slice(0, LIMIT)
         .map(
-          (p) => `<li><div>${esc(p.name)}<br><small class="muted">${p.volumeMl}ml ／ ${esc(p.kind)} ／ ${esc(
+          (p) => `<li><div>${p.needsReview ? '<span class="chip warn">要確認</span> ' : ''}${esc(p.name)}<br><small class="muted">${p.volumeMl}ml ／ ${esc(p.kind)} ／ ${esc(
             categoryFor(p.kind, p.volumeMl),
           )}${p.caseSize ? ` ／ 入数${p.caseSize}` : ''}${p.code ? ` ／ ${esc(p.code)}` : ''}</small></div>
           <button class="btn small" data-edit="${esc(p.id)}">編集</button></li>`,
@@ -488,7 +533,9 @@ $('#add-product').addEventListener('click', () => openProductDialog({}));
 $('#tab-products').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.regKey) {
+  if ('bulkRegisterAll' in b.dataset) {
+    bulkRegister(unregisteredGroups(), b).catch(fail);
+  } else if (b.dataset.regKey) {
     const g = unregisteredGroups().find((x) => x.line.key === b.dataset.regKey);
     if (g) openProductDialog({ fromLine: g.line });
   } else if (b.dataset.edit) {
@@ -509,7 +556,7 @@ function openProductDialog(ctx) {
   dialogCtx = ctx;
   const p = ctx.product;
   const l = ctx.fromLine;
-  const g = guessProduct(l?.rawName || '');
+  const g = guessProduct(l?.rawName || '', l?.specMl, l?.taxRate);
   $('#pd-title').textContent = p ? '商品を編集' : '商品を登録';
   form.name.value = p?.name ?? (l ? cleanName(l.rawName) : '');
   form.code.value = p?.code ?? l?.code ?? '';
@@ -560,6 +607,7 @@ dlg.addEventListener('close', () => {
       kind: form.kind.value,
       keys: [...keys],
       source: product?.source || 'manual',
+      needsReview: false,
     })
     .catch(fail);
 });
