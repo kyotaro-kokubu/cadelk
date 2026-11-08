@@ -272,7 +272,7 @@ function renderPending() {
         if (inv.error) return `<div class="card error">${esc(inv.error)}</div>`;
         const dup = store.hasInvoice(inv.invoiceNo);
         const prev = dup ? store.getState().invoices[inv.invoiceNo] : null;
-        const unreg = inv.lines.filter((l) => !store.findProduct(l)).length;
+        const unreg = inv.lines.filter((l) => !store.findProduct(l) && !isNonProductName(l.name)).length;
         return `
       <details class="card pending ${dup ? 'dup' : ''}" ${pending.length <= 2 ? 'open' : ''}>
         <summary>

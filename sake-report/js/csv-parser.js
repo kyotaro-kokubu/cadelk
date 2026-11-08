@@ -96,7 +96,7 @@ export function parseTanomuCsv(text) {
       qty: num(col(r, '請求数')),
       unit: /^cs$/i.test(unit) ? 'ケース' : unit,
       unitPrice: num(col(r, '単価')),
-      taxRate: num(col(r, '税率')) || null,
+      taxRate: num(String(col(r, '税率')).replace('%', '')) || null,
       amount: num(col(r, '金額(税抜)')),
     });
   }
