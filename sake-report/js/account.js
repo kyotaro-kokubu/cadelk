@@ -47,6 +47,23 @@ export async function loadMembership(user) {
   }
 }
 
+// 店舗を新しく作れるアカウントか（admins/{メール} に登録されているか）
+export async function canCreateStore(user) {
+  if (!user?.email) return false;
+  try {
+    return (await getDoc(doc(db, 'admins', user.email))).exists();
+  } catch {
+    return false;
+  }
+}
+
+// 商品マスタの初期データ（店舗を作れる人だけが読める）
+export async function loadSeed() {
+  const s = await getDoc(doc(db, 'seeds', 'tanomu'));
+  if (!s.exists()) throw new Error('商品マスタの初期データが見つかりません');
+  return s.data();
+}
+
 // 新しい店舗を作り、作成者をオーナーにする
 export async function createStore(user, name) {
   const storeRef = doc(collection(db, 'stores'));

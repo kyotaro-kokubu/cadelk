@@ -2,6 +2,7 @@ rules_version = '2';
 
 // 店舗（マスタアカウント）ごとにデータを分け、メンバーだけが読み書きできる。
 // 参加はオーナーが発行した招待コード（1回限り・7日間有効）でのみ可能。
+// 店舗を新しく作れるのは admins に登録されたGoogleアカウントだけ（登録はコンソール／管理者のみ）。
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -19,6 +20,24 @@ service cloud.firestore {
     }
     function invitePath(code) {
       return /databases/$(database)/documents/invites/$(code);
+    }
+    // 店舗作成を許可されたアカウント（メール確認済みのGoogleアカウントで、admins/{メール} が存在する）
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/admins/$(request.auth.token.email));
+    }
+
+    // 店舗作成を許可するアカウントの一覧（本人が自分の分を確認できるだけ。書き込みはコンソールから）
+    match /admins/{email} {
+      allow get: if signedIn() && request.auth.token.email == email;
+      allow list, write: if false;
+    }
+
+    // 商品マスタの初期データ（タノム商品一覧）。店舗を作れる人だけが読める
+    match /seeds/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // ユーザー → 所属店舗の対応（自分の分だけ。所属していない店舗は指定できない）
@@ -52,7 +71,7 @@ service cloud.firestore {
     match /stores/{sid} {
       allow read: if isMember(sid);
       // 店舗の作成（作成者が同時にオーナーとして参加する）
-      allow create: if signedIn()
+      allow create: if isAdmin()
         && request.resource.data.ownerUid == request.auth.uid
         && existsAfter(memberPath(sid, request.auth.uid));
       allow update: if isOwner(sid)

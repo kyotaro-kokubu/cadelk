@@ -44,13 +44,19 @@ cd /Users/kokubunkyoutarou/Development/ca.del.k && npm run test:rules
 | `js/master.js` | 酒類品目・報告表区分、容量の推測、ケース→本数換算 |
 | `js/aggregate.js` | 年度（4月〜翌3月）の月別集計 |
 | `js/local-store.js` | 旧バージョン（端末内保存）のデータ読み出し・移行用 |
-| `data/tanomu-products.json` | 商品マスタの初期データ |
+| `js/csv-parser.js` | タノムの請求CSV → 請求書・明細 |
 
 ## 商品マスタの初期データ
 
-`data/tanomu-products.json` はタノムの商品一覧（発注側画面、2026-11-08取得、546件）から作成。
-卸価格・在庫数は含めていない。「リキュール・その他」等は商品ごとに酒税法の品目へ手で振り分けた。
-店舗作成時にオーナーの端末から一度だけ Firestore に登録される。
+タノムの商品一覧（発注側画面、2026-11-08取得、546件）から作成し、Firestore の `seeds/tanomu` に登録してある。
+元ファイルは `seed/tanomu-products.json`（git管理外・非公開）。卸価格・在庫数は含めていない。
+「リキュール・その他」等は商品ごとに酒税法の品目へ手で振り分けた。
+店舗作成時に、作成者（管理者）の端末から店舗の商品マスタへ一度だけコピーされる。
+
+## 管理者（店舗を作れるアカウント）
+
+Firestore の `admins/{Googleアカウントのメール}` にドキュメントがあるアカウントだけが店舗を作成できる。
+追加・削除は Firebase コンソールの Firestore 画面から行う（アプリからは書き込めない）。
 
 ## 入力元を増やすとき（タノムCSVなど）
 

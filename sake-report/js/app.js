@@ -41,6 +41,7 @@ if (!configured) {
       const m = await account.loadMembership(user);
       if (!m) {
         $('#onboard-user').textContent = `${user.email} でログイン中`;
+        $('#create-card').hidden = !(await account.canCreateStore(user));
         return showScreen('onboard');
       }
       await enterStore(m.storeId, m.member);
@@ -126,7 +127,7 @@ async function maybeSeed() {
   seeding = true;
   const note = $('#sync-status');
   try {
-    const seed = await fetch('data/tanomu-products.json').then((r) => r.json());
+    const seed = await account.loadSeed();
     await store.seedProducts(seed, (n, total) => {
       note.hidden = false;
       note.textContent = `商品マスタを準備中 ${n}/${total}`;

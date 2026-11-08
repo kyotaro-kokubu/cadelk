@@ -1,8 +1,8 @@
 // オフラインでも開けるようにアプリ本体をキャッシュする
-const CACHE = 'sake-report-v4';
+const CACHE = 'sake-report-v5';
 const ASSETS = [
   './', 'index.html', 'style.css', 'manifest.webmanifest', 'icon.svg',
-  'js/app.js', 'js/invoice-parser.js', 'js/csv-parser.js', 'js/normalize.js', 'js/master.js', 'js/local-store.js', 'js/cloud-store.js', 'js/account.js', 'js/firebase.js', 'js/firebase-config.js', 'js/aggregate.js', 'data/tanomu-products.json',
+  'js/app.js', 'js/invoice-parser.js', 'js/csv-parser.js', 'js/normalize.js', 'js/master.js', 'js/local-store.js', 'js/cloud-store.js', 'js/account.js', 'js/firebase.js', 'js/firebase-config.js', 'js/aggregate.js',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
 ];

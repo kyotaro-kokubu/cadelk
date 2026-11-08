@@ -6,3 +6,6 @@ node_modules/
 firebase-debug.log
 firestore-debug.log
 .firebase/
+
+# 商品マスタの元データ（取引先の商品構成のため公開しない。Firestore の seeds/tanomu に登録済み）
+seed/

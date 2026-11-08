@@ -23,9 +23,19 @@ before(async () => {
 after(() => env.cleanup());
 beforeEach(() => env.clearFirestore());
 
-const dbOf = (u) => env.authenticatedContext(u.uid, { email: u.email }).firestore();
+const dbOf = (u) => env.authenticatedContext(u.uid, { email: u.email, email_verified: true }).firestore();
 
-async function createStore(u = OWNER, sid = SID) {
+// 管理者（店舗を作れる人）の登録と初期データはコンソール側で入れる想定なので、ルールを無視して書く
+async function seedAdmin(email = OWNER.email) {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const fs = ctx.firestore();
+    await setDoc(doc(fs, 'admins', email), { note: 'test' });
+    await setDoc(doc(fs, 'seeds', 'tanomu'), { products: [{ tanomuId: 1 }] });
+  });
+}
+
+async function createStore(u = OWNER, sid = SID, { admin = true } = {}) {
+  if (admin) await seedAdmin(u.email);
   const db = dbOf(u);
   const b = writeBatch(db);
   b.set(doc(db, 'stores', sid), { name: 'Ca del K', ownerUid: u.uid });
@@ -155,4 +165,33 @@ test('スタッフはオーナーを外せない・自分をオーナーにで�
 test('他人の所属情報(users)は読めない', async () => {
   await createStore();
   await assertFails(getDoc(doc(dbOf(STRANGER), 'users', OWNER.uid)));
+});
+
+test('管理者でないアカウントは店舗を作れない', async () => {
+  await assertFails(createStore(STRANGER, 'store2', { admin: false }));
+});
+
+test('管理者でもメール未確認のトークンでは店舗を作れない', async () => {
+  await seedAdmin(STRANGER.email);
+  const db = env.authenticatedContext(STRANGER.uid, { email: STRANGER.email, email_verified: false }).firestore();
+  const b = writeBatch(db);
+  b.set(doc(db, 'stores', 'store3'), { name: 'x', ownerUid: STRANGER.uid });
+  b.set(doc(db, 'stores', 'store3', 'members', STRANGER.uid), { role: 'owner', email: STRANGER.email });
+  await assertFails(b.commit());
+});
+
+test('商品マスタの初期データは管理者だけが読める', async () => {
+  await seedAdmin();
+  await assertSucceeds(getDoc(doc(dbOf(OWNER), 'seeds', 'tanomu')));
+  await assertFails(getDoc(doc(dbOf(STRANGER), 'seeds', 'tanomu')));
+  await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'seeds', 'tanomu')));
+  await assertFails(setDoc(doc(dbOf(OWNER), 'seeds', 'tanomu'), { products: [] }));
+});
+
+test('管理者一覧は自分の分しか見られず、誰も書き込めない', async () => {
+  await seedAdmin();
+  await assertSucceeds(getDoc(doc(dbOf(OWNER), 'admins', OWNER.email)));
+  await assertFails(getDoc(doc(dbOf(STRANGER), 'admins', OWNER.email)));
+  await assertFails(setDoc(doc(dbOf(STRANGER), 'admins', STRANGER.email), { x: 1 }));
+  await assertFails(getDocs(collection(dbOf(OWNER), 'admins')));
 });
