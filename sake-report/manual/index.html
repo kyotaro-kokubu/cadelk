@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<title>販売数量集計 取扱説明書</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&family=Noto+Sans+JP:wght@400;500;700&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; }
+img { max-width: 100%; }
+:root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+/* Layout: one reading column; each section pairs text with phone screenshots in a right-hand rail, stacking on phones. */
+:root {
+  --bg: #f7f3f1;
+  --paper: #fffdfc;
+  --ink: #2a1f22;
+  --muted: #6f6266;
+  --line: #e6dcd9;
+  --wine: #7a1f3d;
+  --wine-soft: #f3e4e9;
+  --amber: #9a5a00;
+  --amber-soft: #fbefdc;
+  --green: #2e6b3d;
+  --green-soft: #e4f1e6;
+  --display: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+  --body: "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1b1517; --paper: #241c1f; --ink: #f1e9eb; --muted: #b3a5aa; --line: #3d3135;
+    --wine: #e48aa8; --wine-soft: #3a2029; --amber: #f0b45c; --amber-soft: #3a2c17;
+    --green: #8fd19e; --green-soft: #1f3324; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1b1517; --paper: #241c1f; --ink: #f1e9eb; --muted: #b3a5aa; --line: #3d3135;
+  --wine: #e48aa8; --wine-soft: #3a2029; --amber: #f0b45c; --amber-soft: #3a2c17;
+  --green: #8fd19e; --green-soft: #1f3324; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15.5px; line-height: 1.85;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 64px;
+}
+.wrap { max-width: 980px; margin: 0 auto; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.35; }
+a { color: var(--wine); }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--wine); outline-offset: 2px; }
+
+header.cover { padding-block: 56px 32px; border-bottom: 1px solid var(--line); display: grid; gap: 14px; }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .12em; color: var(--wine); text-transform: uppercase; }
+header.cover h1 { font-size: clamp(30px, 6vw, 46px); font-weight: 900; margin: 0; }
+header.cover p { margin: 0; max-width: 40em; color: var(--muted); }
+.meta { font-size: 13px; color: var(--muted); }
+
+nav.toc { padding-block: 24px; border-bottom: 1px solid var(--line); }
+nav.toc ol { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 4px 24px; }
+nav.toc a { text-decoration: none; color: var(--ink); display: flex; gap: 10px; padding: 4px 0; }
+nav.toc a span { font-family: var(--mono); color: var(--wine); font-size: 13px; padding-top: 2px; }
+nav.toc a:hover { color: var(--wine); }
+
+section { padding-block: 44px 8px; border-bottom: 1px solid var(--line); }
+section > h2 { font-size: 26px; margin: 0 0 6px; display: flex; gap: 12px; align-items: baseline; }
+section > h2 .no { font-family: var(--mono); font-size: 15px; color: var(--wine); font-weight: 500; }
+.lead { color: var(--muted); margin: 0 0 18px; max-width: 42em; }
+
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 32px; align-items: start; margin-block: 26px 34px; }
+.pair.two { grid-template-columns: minmax(0, 1fr) 260px 260px; }
+.pair > .text { min-width: 0; }
+.pair h3 { font-size: 19px; margin: 0 0 6px; }
+.pair p { margin: 0 0 12px; }
+.pair ul, .pair ol { margin: 0 0 12px; padding-left: 1.3em; }
+.pair li { margin-bottom: 4px; }
+@media (max-width: 860px) {
+  .pair, .pair.two { grid-template-columns: minmax(0, 1fr); }
+  .pair .shots { display: flex; flex-wrap: wrap; gap: 14px; }
+  .pair .shots figure { width: min(240px, 100%); margin: 0; }
+}
+figure { margin: 0 0 18px; }
+figure img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); background: #fff; box-shadow: 0 6px 20px rgba(60, 20, 30, .08); }
+figcaption { font-size: 12.5px; color: var(--muted); margin-top: 6px; line-height: 1.6; }
+
+.chip { display: inline-block; font-size: 12.5px; line-height: 1.5; padding: 1px 9px; border-radius: 999px; white-space: nowrap; vertical-align: 1px; }
+.chip.ok { background: var(--green-soft); color: var(--green); }
+.chip.warn { background: var(--amber-soft); color: var(--amber); }
+.chip.dim { color: var(--muted); border: 1px solid var(--line); }
+.chip.btn { background: var(--wine); color: #fff; }
+b.ui { font-weight: 700; color: var(--wine); }
+
+.flow { list-style: none; padding: 0; margin: 22px 0 10px; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; counter-reset: s; }
+.flow li { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; counter-increment: s; }
+.flow li::before { content: counter(s); font-family: var(--mono); color: var(--wine); font-size: 13px; display: block; }
+.flow li b { display: block; font-family: var(--display); font-size: 16px; }
+.flow li span { font-size: 13.5px; color: var(--muted); line-height: 1.6; display: block; margin-top: 4px; }
+
+.note { background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--wine); border-radius: 8px; padding: 12px 16px; margin: 14px 0; font-size: 14.5px; }
+.note.caution { border-left-color: var(--amber); }
+.note b:first-child { display: block; font-family: var(--display); }
+
+.table-wrap { overflow-x: auto; margin: 10px 0 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 700; color: var(--muted); font-size: 12.5px; letter-spacing: .04em; background: var(--bg); }
+tr:last-child td { border-bottom: 0; }
+td.cat { font-weight: 700; white-space: nowrap; }
+
+dl.faq { margin: 18px 0; display: grid; gap: 18px; }
+dl.faq dt { font-family: var(--display); font-weight: 700; font-size: 16.5px; }
+dl.faq dt::before { content: "Q. "; color: var(--wine); font-family: var(--mono); }
+dl.faq dd { margin: 4px 0 0; color: var(--ink); }
+
+.mech { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 20px 0 30px; }
+.mech div { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; min-width: 0; }
+.mech h3 { font-size: 16.5px; margin: 0 0 6px; }
+.mech p, .mech ol { margin: 0; font-size: 14.5px; }
+.mech ol { padding-left: 1.3em; }
+footer { padding-top: 28px; font-size: 13px; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+<header class="cover">
+  <div class="eyebrow">Ca' del K ／ 販売数量集計アプリ</div>
+  <h1>販売数量集計 取扱説明書</h1>
+  <p>タノムの請求書を読み込むと、酒類の販売数量等報告書に使う月別の本数・リットル・売上を自動で集計するアプリです。スマホでもパソコンでも使え、データはクラウドに保存されて、店舗のメンバー全員で共有されます。</p>
+  <div class="meta">アプリのURL：<a href="https://cadelk-sake-report.web.app" target="_blank" rel="noopener">cadelk-sake-report.web.app</a>　／　2026年11月版　／　画面の商品名・取引先・金額はすべて説明用の架空のデータです</div>
+</header>
+
+<nav class="toc" aria-label="目次">
+  <ol>
+    <li><a href="#flow"><span>00</span>毎月の作業の流れ</a></li>
+    <li><a href="#login"><span>01</span>ログインと店舗への参加</a></li>
+    <li><a href="#import"><span>02</span>取込タブ</a></li>
+    <li><a href="#report"><span>03</span>集計タブ</a></li>
+    <li><a href="#products"><span>04</span>商品タブ</a></li>
+    <li><a href="#settings"><span>05</span>設定タブ</a></li>
+    <li><a href="#mechanism"><span>06</span>アプリがしていること</a></li>
+    <li><a href="#faq"><span>07</span>よくある質問</a></li>
+  </ol>
+</nav>
+
+<section id="flow">
+  <h2><span class="no">00</span>毎月の作業の流れ</h2>
+  <p class="lead">基本は「タノムから請求書を出す → アプリに読み込む → 集計を見る」の3つです。商品の登録が必要なのは、新しい商品が出てきたときだけです。</p>
+  <ol class="flow">
+    <li><b>請求書を用意</b><span>タノムの管理画面で請求CSVを期間指定でダウンロード。1件ずつなら請求書PDFでも可。</span></li>
+    <li><b>取込タブで読み込む</b><span>ファイルを選ぶと中身が表示されます。確認して「保存」。</span></li>
+    <li><b>未登録の商品を登録</b><span>マスタにない商品があれば、容量と品目を登録します。</span></li>
+    <li><b>集計タブで確認</b><span>月別の本数・リットル・売上が出ます。数字をタップすると内訳。</span></li>
+    <li><b>Excel用CSVを保存</b><span>報告書用のExcelに貼り付けて使います。</span></li>
+  </ol>
+</section>
+
+<section id="login">
+  <h2><span class="no">01</span>ログインと店舗への参加</h2>
+  <p class="lead">Googleアカウントでログインします。初めての人は、オーナー（国分）から受け取る招待コードで店舗に参加します。</p>
+  <div class="pair two">
+    <div class="text">
+      <h3>ログイン</h3>
+      <p><b class="ui">Googleでログイン</b>を押して、使うGoogleアカウントを選びます。一度ログインすれば、次からはそのまま開きます。</p>
+      <h3>招待コードで参加</h3>
+      <p>まだ店舗に参加していないアカウントでログインすると、招待コードの入力画面になります。オーナーから受け取った8文字のコード（例：K7QM-3XPA）を入れて<b class="ui">参加する</b>を押してください。</p>
+      <ul>
+        <li>コードは1回限り・発行から7日間有効です。</li>
+        <li>参加すると、店舗の商品マスタと請求書のデータがすべて見られるようになります。</li>
+        <li>店舗を新しく作れるのはオーナーだけです。</li>
+      </ul>
+      <div class="note"><b>スマホのホーム画面に追加できます</b>iPhoneはSafariの共有ボタン →「ホーム画面に追加」、AndroidはChromeのメニュー →「ホーム画面に追加」。アプリのように全画面で開けます。</div>
+    </div>
+    <div class="shots">
+      <figure><img src="img/01-login.jpg" alt="ログイン画面。Googleでログインのボタン" loading="lazy"><figcaption>ログイン画面</figcaption></figure>
+    </div>
+    <div class="shots">
+      <figure><img src="img/02-onboard.jpg" alt="招待コードの入力画面" loading="lazy"><figcaption>招待コードの入力画面</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="import">
+  <h2><span class="no">02</span>取込タブ</h2>
+  <p class="lead">タノムの請求書を読み込んで保存する画面です。保存した請求書は、下の「取込済みの請求書」で月ごとに確認できます。</p>
+
+  <div class="pair">
+    <div class="text">
+      <h3>読み込めるファイル</h3>
+      <ul>
+        <li><b>請求CSV</b>：タノム管理画面で期間を指定して一括ダウンロードしたもの。何か月分でもまとめて読み込めます。月ごとの作業や、溜まった分の取込にはこちらが便利です。</li>
+        <li><b>請求書PDF</b>：タノムの「請求内容の詳細」→ダウンロードで出るPDF。1件ずつ確認したいときに使います。</li>
+      </ul>
+      <p><b class="ui">PDF・CSVを選ぶ</b>を押してファイルを選びます。複数のファイルをまとめて選んでもかまいません。</p>
+      <div class="note caution"><b>商品CSVはここでは読み込めません</b>タノムの「商品CSV」を選ぶと案内が出ます。商品CSVは設定タブから読み込みます（→ 05）。</div>
+    </div>
+    <div class="shots">
+      <figure><img src="img/03-import-empty.jpg" alt="取込タブ。PDF・CSVを選ぶボタン" loading="lazy"><figcaption>取込タブの最初の画面</figcaption></figure>
+    </div>
+  </div>
+
+  <div class="pair two">
+    <div class="text">
+      <h3>読み込んだ結果を確認して保存</h3>
+      <p>読み込むと、請求書ごとのカードが並びます。この時点ではまだ保存されていません。</p>
+      <ul>
+        <li>上のまとめに「何件・何明細を読み込んだか」「新規が何件か」が出ます。</li>
+        <li>カードを開くと明細が見られます。各明細の右のラベルは、集計でどの区分に入るかを表します。
+          <br><span class="chip ok">750ML</span> 登録済みの商品（区分名）
+          <br><span class="chip warn">未登録 → 登録</span> 商品マスタにない商品。押すとその場で登録できます
+          <br><span class="chip dim">集計対象外</span> 送料・クール便など。数量・売上に含めません</li>
+        <li><b class="ui">新規○件をまとめて保存</b>で全部保存します。1件ずつなら各カードの<b class="ui">保存する</b>。</li>
+      </ul>
+      <p>未登録の商品があっても保存できます。あとで商品を登録すれば、保存済みの請求書の集計にもさかのぼって反映されます。</p>
+      <p><b class="ui">規格から一括登録</b>を押すと、未登録の商品をCSVの規格（容量）と商品名から推測してまとめて登録します。推測で登録した商品には「要確認」の印が付くので、あとで商品タブで確認してください。</p>
+    </div>
+    <div class="shots">
+      <figure><img src="img/04-import-summary.jpg" alt="読み込み結果のまとめと請求書のカード" loading="lazy"><figcaption>半年分のCSVを読み込んだところ</figcaption></figure>
+    </div>
+    <div class="shots">
+      <figure><img src="img/05-import-invoice.jpg" alt="請求書のカードを開いた明細。未登録の商品にラベル" loading="lazy"><figcaption>カードを開くと明細と区分が見られる</figcaption></figure>
+    </div>
+  </div>
+
+  <div class="pair two">
+    <div class="text">
+      <h3>二重取込の防止</h3>
+      <p>同じ請求番号の請求書がすでに保存されていると、<span class="chip warn">取込済み</span>の印が付き、いつ・誰が取り込んだかが表示されます。</p>
+      <ul>
+        <li>取込済みの請求書は<b class="ui">まとめて保存</b>の対象から外れるので、期間が重なったCSVを読み込んでも二重に数えられません。</li>
+        <li>タノム側で請求書を修正した場合だけ、そのカードの<b class="ui">上書き保存</b>で入れ替えてください。</li>
+        <li>不要なカードは<b class="ui">取り消し</b>・<b class="ui">すべて取り消し</b>で消せます（保存済みのデータには影響しません）。</li>
+      </ul>
+    </div>
+    <div class="shots">
+      <figure><img src="img/06-import-dup.jpg" alt="新規と取込済みの件数のまとめ" loading="lazy"><figcaption>9〜10月のCSV：9月分は取込済み</figcaption></figure>
+    </div>
+    <div class="shots">
+      <figure><img src="img/07-import-dup-invoice.jpg" alt="取込済みの請求書の警告" loading="lazy"><figcaption>取込済みの請求書は上書き保存のみ</figcaption></figure>
+    </div>
+  </div>
+
+  <div class="pair">
+    <div class="text">
+      <h3>取込済みの請求書</h3>
+      <p>保存した請求書を<b>請求日</b>の月ごとにまとめて表示します。月を開くと請求書の一覧、請求書を開くと中身が見られます。</p>
+      <ul>
+        <li>月の見出し：その月の件数と請求額（税込）の合計。</li>
+        <li>請求書の見出し：請求日、取引先、請求番号、明細数、請求額（税込）、取り込んだ人。</li>
+        <li>中身：明細ごとの取引日・数量・金額（税抜）・区分。ケース単位の明細は「1ケース（12本）」のように本数も表示します。軽減税率の明細には「8%」の印が付きます。</li>
+        <li>下に小計（税抜）、税率ごとの消費税、請求額（税込）。</li>
+        <li>区分のラベルを押すと、その商品の編集画面が開きます。</li>
+        <li><b class="ui">この請求書の取込を削除</b>で、その請求書を集計から外せます。</li>
+      </ul>
+      <div class="note"><b>請求日と取引日</b>この一覧は請求書を探しやすいように「請求日」で分けています。集計タブの月は、実際に納品した「取引日」で分けます。月末の取引が翌月の請求書に入っていても、集計は取引した月に入ります。</div>
+    </div>
+    <div class="shots">
+      <figure><img src="img/09-invoice-detail.jpg" alt="請求書を開いた明細と合計" loading="lazy"><figcaption>請求書を開いたところ</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="report">
+  <h2><span class="no">03</span>集計タブ</h2>
+  <p class="lead">報告書のExcelと同じ並びで、月別の数字を表示します。年度は4月〜翌3月です。</p>
+
+  <div class="pair two">
+    <div class="text">
+      <h3>表示の切り替え</h3>
+      <ul>
+        <li><b>年度</b>：表示する年度を選びます。</li>
+        <li><b>本数／リットル／売上</b>：表に出す数字。ケース単位の明細は入数を掛けて本数にします。リットルは本数×容量です。</li>
+        <li><b>税抜／税込</b>：「売上」のときだけ出ます。選んだ設定は端末ごとに覚えます。</li>
+        <li><b>容量区分／酒類品目</b>：行の分け方。容量区分は報告書のExcelの行（750ML、マグナムなど）、酒類品目は酒税法の品目（果実酒、ビールなど）です。</li>
+      </ul>
+      <p>表は横にスクロールできます。開いたときは、データのある最新の月が見える位置になります。</p>
+    </div>
+    <div class="shots">
+      <figure><img src="img/10-report-bottles.jpg" alt="容量区分ごとの月別本数の表" loading="lazy"><figcaption>本数・容量区分</figcaption></figure>
+    </div>
+    <div class="shots">
+      <figure><img src="img/12-report-sales.jpg" alt="売上を税込で表示した表" loading="lazy"><figcaption>売上・税込</figcaption></figure>
+    </div>
+  </div>
+
+  <div class="pair">
+    <div class="text">
+      <h3>容量区分の決まり方</h3>
+      <p>商品マスタの「酒類の品目」と「容量」から、次のように区分を決めます。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>区分（Excelの行）</th><th>入る商品</th></tr></thead>
+          <tbody>
+            <tr><td class="cat">750ML</td><td>果実酒・甘味果実酒などで 750ml</td></tr>
+            <tr><td class="cat">3ℓ</td><td>同 3000ml（BIBなど）</td></tr>
+            <tr><td class="cat">マグナム</td><td>同 1500ml</td></tr>
+            <tr><td class="cat">375ML</td><td>同 375ml（ハーフ）</td></tr>
+            <tr><td class="cat">ミニチュア200ml</td><td>同 200ml以下</td></tr>
+            <tr><td class="cat">ビール</td><td>品目がビール・発泡酒（容量は問わない）</td></tr>
+            <tr><td class="cat">リキュール○ml</td><td>品目がリキュール。容量ごとに行が分かれます</td></tr>
+            <tr><td class="cat">蒸留酒○ml</td><td>スピリッツ・ウイスキー・ブランデー・焼酎。容量ごと</td></tr>
+            <tr><td class="cat">ジュース</td><td>品目が「酒類以外」（ジュース、ノンアル、ビネガーなど）</td></tr>
+            <tr><td class="cat">その他○ml</td><td>上のどれにも当てはまらない容量（要確認）</td></tr>
+            <tr><td class="cat">未登録の商品</td><td>商品マスタにない商品。登録すると正しい行に移ります</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>送料・クール便など「集計対象外」の明細は、どの行にも入りません。</p>
+    </div>
+    <div class="shots">
+      <figure><img src="img/13-report-kind.jpg" alt="酒類品目ごとの表" loading="lazy"><figcaption>酒類品目で表示した場合</figcaption></figure>
+    </div>
+  </div>
+
+  <div class="pair two">
+    <div class="text">
+      <h3>内訳を見る</h3>
+      <p>表の<b>数字</b>や<b>見出し</b>（区分名・月）を押すと、その数字の内訳に切り替わります。</p>
+      <ul>
+        <li>数字：その区分・その月の内訳</li>
+        <li>区分名：その区分の年度分すべて</li>
+        <li>月：その月のすべての区分</li>
+      </ul>
+      <p>内訳は商品ごとの小計（本数・リットル・売上）で並び、商品を開くと明細（取引日・取引先・請求番号・数量・本数・金額）が見られます。商品の区分が違っていれば、そこから編集できます。<b class="ui">‹ 集計表に戻る</b>で表に戻ります。</p>
+      <p>手で数えた数字と合わないときは、ここで明細を一つずつ確認できます。</p>
+      <h3>Excel用CSVを保存</h3>
+      <p>表示中の年度・数字（本数／リットル／売上）・行の分け方のまま、CSVファイルで保存します。Excelで開いて報告書に貼り付けてください。売上の場合は、ファイル名と見出しに税抜・税込が入ります。</p>
+    </div>
+    <div class="shots">
+      <figure><img src="img/14-drill.jpg" alt="750MLの9月分の内訳" loading="lazy"><figcaption>「750ML」の9月の数字を押したところ</figcaption></figure>
+    </div>
+    <div class="shots">
+      <figure><img src="img/15-drill-open.jpg" alt="商品を開いた明細の表" loading="lazy"><figcaption>商品を開くと明細</figcaption></figure>
+    </div>
+  </div>
+
+  <div class="note caution"><b>税込の売上について</b>明細の金額（税抜）に明細ごとの税率（お酒は10%、軽減税率の明細は8%）を掛けて計算します。実際の請求書は請求書ごと・税率ごとに1円未満を切り捨てているので、請求額の合計とは数円ずれることがあります。</div>
+</section>
+
+<section id="products">
+  <h2><span class="no">04</span>商品タブ</h2>
+  <p class="lead">商品ごとの「容量」「入数」「酒類の品目」を管理する画面です。集計はここの情報で区分を決めます。タノムの商品一覧から作ってあり、手で直した内容は店舗のメンバー全員に反映されます。</p>
+
+  <div class="pair two">
+    <div class="text">
+      <h3>未登録の商品</h3>
+      <p>請求書に出てきたのにマスタにない商品（終売品や新商品）が上に並び、タブに件数が付きます。<b class="ui">登録</b>を押して容量と品目を入れてください。まとめて済ませたいときは<b class="ui">規格から一括登録</b>（推測で登録し「要確認」を付けます）。</p>
+      <h3>商品マスタの一覧</h3>
+      <ul>
+        <li>商品名・コードで絞り込めます。100件ずつ表示します。</li>
+        <li><b class="ui">要確認</b>：推測で登録した商品や、タノムの規格とマスタの容量が食い違う商品など、確認が必要なものだけを表示します。</li>
+        <li>品目のプルダウンで、品目ごとに絞り込めます。</li>
+        <li>各行に容量・品目・区分・入数・商品コード・タノムの登録単価（参考）が出ます。</li>
+        <li><b class="ui">＋ 追加</b>で手入力でも登録できます。</li>
+      </ul>
+    </div>
+    <div class="shots">
+      <figure><img src="img/16-products.jpg" alt="未登録の商品と商品マスタの一覧" loading="lazy"><figcaption>商品タブ</figcaption></figure>
+      <figure><img src="img/17-products-review.jpg" alt="要確認で絞り込んだ一覧" loading="lazy"><figcaption>「要確認」で絞り込み</figcaption></figure>
+    </div>
+    <div class="shots">
+      <figure><img src="img/18-product-dialog.jpg" alt="商品の編集画面" loading="lazy"><figcaption>商品の編集画面</figcaption></figure>
+    </div>
+  </div>
+
+  <div class="pair">
+    <div class="text">
+      <h3>商品の編集</h3>
+      <ul>
+        <li><b>容量(ml)</b>：1本あたりの容量。リットルの計算と区分に使います。</li>
+        <li><b>入数(ケース)</b>：1ケースの本数。ケース単位の明細を本数にするときに使います（例：ビール24本）。</li>
+        <li><b>酒類の品目</b>：果実酒、甘味果実酒、ビール、発泡酒、スピリッツ、リキュール、ウイスキー、ブランデー、清酒、焼酎、その他の醸造酒、酒類以外、集計対象外。</li>
+        <li>入力すると、下に<b>報告表の区分</b>がその場で表示されます。</li>
+      </ul>
+      <p>保存すると、過去に取り込んだ請求書も含めて集計がすぐ変わります。手で直した容量・品目は、商品CSVで更新しても上書きされません。</p>
+      <div class="note"><b>「集計対象外」の使い方</b>送料・クール便のほか、資材や販促品など数量に入れたくない明細の商品は、品目を「集計対象外」にすると数量・売上から外れます。</div>
+    </div>
+  </div>
+</section>
+
+<section id="settings">
+  <h2><span class="no">05</span>設定タブ</h2>
+  <p class="lead">アカウント、メンバーの招待、商品マスタの更新、バックアップをまとめています。</p>
+
+  <div class="pair two">
+    <div class="text">
+      <h3>メンバーと招待（オーナーのみ）</h3>
+      <p>店舗に参加しているメンバーが並びます。新しい人を招待するときは<b class="ui">招待コードを発行</b>を押し、表示されたコードを本人に伝えます（<b class="ui">コピー</b>で貼り付け用にコピーできます）。使わなかったコードは<b class="ui">取消</b>で無効にできます。</p>
+      <h3>商品マスタをタノムの商品CSVで更新</h3>
+      <p>タノム管理画面の「商品CSV」を選ぶと、反映する前に変更の件数が表示されます。内容を見て<b class="ui">反映する</b>を押してください。</p>
+      <ul>
+        <li>取り込むのは商品名・コード・規格（容量）・入数・注文単位・税区分・単価。在庫数・上代・バーコードは取り込みません。</li>
+        <li>マスタにない商品は新しく追加します。容量や品目に確認が必要なものには「要確認」が付きます。</li>
+        <li>手で直した容量・品目は書き換えません。容量が食い違う場合は書き換えずに「要確認」を付けます。</li>
+      </ul>
+      <h3>バックアップ</h3>
+      <p>データはクラウドに保存されているので普段は不要です。念のため手元にも残したいときに、全データをファイルに保存できます。</p>
+    </div>
+    <div class="shots">
+      <figure><img src="img/20-members.jpg" alt="メンバー一覧と招待コード" loading="lazy"><figcaption>招待コードを発行したところ</figcaption></figure>
+      <figure><img src="img/22-backup.jpg" alt="バックアップのカード" loading="lazy"><figcaption>バックアップ</figcaption></figure>
+    </div>
+    <div class="shots">
+      <figure><img src="img/21-product-csv.jpg" alt="商品CSVを読み込んだ変更内容の確認" loading="lazy"><figcaption>商品CSVの反映前の確認</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="mechanism">
+  <h2><span class="no">06</span>アプリがしていること</h2>
+  <p class="lead">画面の裏で行っている処理です。数字の根拠を確認したいときの参考にしてください。</p>
+  <div class="mech">
+    <div>
+      <h3>1. 請求書を読み取る</h3>
+      <p>CSVは列（請求番号・請求日・取引日・商品コード・商品名・規格・数量・単位・税率・金額）をそのまま読みます。PDFは文字を読み取って同じ形にし、明細の合計が小計と一致するかを確かめます（合わないと警告）。</p>
+    </div>
+    <div>
+      <h3>2. 商品マスタと照合する</h3>
+      <ol>
+        <li>商品コードが一致する商品</li>
+        <li>商品名が一致する商品（絵文字や【】の注記、空白の違いは無視）</li>
+        <li>ヴィンテージ（年）の表記だけが違う商品。候補が複数あって容量や品目が食い違うときは使いません</li>
+      </ol>
+    </div>
+    <div>
+      <h3>3. 本数・リットルにする</h3>
+      <p>単位が「ケース」の明細は、数量×入数で本数にします。リットルは本数×容量です。送料など「集計対象外」の明細は除きます。</p>
+    </div>
+    <div>
+      <h3>4. 月と区分に振り分ける</h3>
+      <p>明細の<b>取引日</b>の月に入れます。行は品目と容量から決まる区分（→ 03の表）です。年度は4月〜翌3月。</p>
+    </div>
+    <div>
+      <h3>5. 売上を出す</h3>
+      <p>明細の金額（税抜）の合計です。同じ商品でも取引先や時期で単価が違えば、そのままの金額で合計します。マスタの単価は参考表示で、計算には使いません。</p>
+    </div>
+    <div>
+      <h3>6. 保存と共有</h3>
+      <p>データはGoogleのクラウド（Firebase）に保存し、店舗のメンバーだけが読み書きできます。誰かが取り込んだり商品を直したりすると、他の人の画面にもすぐ反映されます。電波が弱いところでも操作でき、つながったときに保存されます。</p>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <h2><span class="no">07</span>よくある質問</h2>
+  <dl class="faq">
+    <div><dt>同じ期間のCSVを2回読み込んでしまいました。</dt>
+      <dd>請求番号で判定しているので、取込済みの請求書は二重に保存されません。「取込済み」の印が付いたカードはそのまま「すべて取り消し」で大丈夫です。</dd></div>
+    <div><dt>未登録の商品が残ったまま保存しても大丈夫ですか？</dt>
+      <dd>大丈夫です。集計では「未登録の商品」の行に入り、あとで登録すると正しい区分に移ります。報告書を出す前に、未登録の行が空になっているか確認してください。</dd></div>
+    <div><dt>手で集計した数字と合いません。</dt>
+      <dd>集計タブで合わない数字を押し、内訳の明細を確認してください。よくある原因は、商品の容量や入数の違い（ケースの本数）、取引日と請求日の月のずれ、送料などの扱いです。商品の設定が違っていれば、内訳から編集するとすぐ集計に反映されます。</dd></div>
+    <div><dt>税込の売上が請求額の合計と数円違います。</dt>
+      <dd>請求書は請求書ごとに消費税の端数を切り捨てていますが、集計は明細ごとに税率を掛けているためです。数円の差は正常です。</dd></div>
+    <div><dt>間違えて取り込んだ請求書を消したい。</dt>
+      <dd>取込タブの「取込済みの請求書」で該当の請求書を開き、「この請求書の取込を削除」を押します。</dd></div>
+    <div><dt>スマホとパソコン、どちらで作業すればいいですか？</dt>
+      <dd>どちらでも同じデータを扱えます。期間指定のCSVの一括取込はパソコン、納品先での確認や商品の登録はスマホ、のように使い分けられます。</dd></div>
+  </dl>
+</section>
+
+<footer>不明な点や「こう動いてほしい」という要望は、国分までご連絡ください。</footer>
+</div>
+</body>
+</html>

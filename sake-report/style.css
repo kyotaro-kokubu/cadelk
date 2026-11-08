@@ -107,7 +107,7 @@ body:not(.state-app) { padding-bottom: 24px; }
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 40px; padding: 0 14px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--card); color: var(--text);
-  font: inherit; cursor: pointer;
+  font: inherit; cursor: pointer; text-decoration: none;
 }
 .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .btn.small { min-height: 32px; padding: 0 10px; font-size: 13px; flex-shrink: 0; }
