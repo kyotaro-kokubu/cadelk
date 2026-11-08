@@ -209,3 +209,27 @@ dialog h2 { margin: 0; font-size: 17px; }
 dialog label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 dialog label input, dialog label select { width: 100%; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* 集計表から内訳へ */
+.report button.cell {
+  font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px;
+}
+.report button.cell:hover { color: var(--accent); text-decoration-color: var(--accent); }
+.report button.cell.head { font-weight: inherit; }
+.drill-head h2 { margin-top: 10px; }
+.drill-total { font-size: 18px; font-weight: 700; margin: 4px 0; font-variant-numeric: tabular-nums; }
+details.drill-group > summary { cursor: pointer; list-style: none; }
+details.drill-group > summary::-webkit-details-marker { display: none; }
+details.drill-group > summary::before { content: '▸ '; color: var(--muted); }
+details.drill-group[open] > summary::before { content: '▾ '; }
+details.drill-group.unreg { border-color: var(--warn); }
+.dg-name { display: inline; font-size: 14px; overflow-wrap: anywhere; }
+.dg-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; font-size: 13px; color: var(--muted); }
+.dg-meta b { color: var(--text); margin-left: auto; font-variant-numeric: tabular-nums; }
+.table-wrap.inner { margin: 10px 0 0; border-radius: 8px; }
+table.lines-table { border-collapse: collapse; font-size: 12px; width: max-content; min-width: 100%; }
+.lines-table th, .lines-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: right; }
+.lines-table th { color: var(--muted); font-weight: 600; }
+.lines-table td:nth-child(2), .lines-table th:nth-child(2) { text-align: left; }
+.lines-table td.cust { max-width: 10em; overflow: hidden; text-overflow: ellipsis; }

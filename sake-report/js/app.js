@@ -5,7 +5,7 @@ import * as account from './account.js';
 import { configured, signInWithGoogle, watchAuth, logout } from './firebase.js';
 import { KINDS, categoryFor, guessProduct, isNonProductName } from './master.js';
 import { isTanomuCsv, parseTanomuCsv } from './csv-parser.js';
-import { aggregate, fiscalYears, fiscalYearOf, UNCLASSIFIED } from './aggregate.js';
+import { aggregate, breakdown, fiscalYears, fiscalYearOf, UNCLASSIFIED } from './aggregate.js';
 import { nameKey, cleanName } from './normalize.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -15,7 +15,7 @@ const fmt = (n, digits = 0) =>
   n ? n.toLocaleString('ja-JP', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '';
 
 let pending = []; // 取込前の請求書
-const ui = { metric: 'bottles', mode: 'category', fy: null };
+const ui = { metric: 'bottles', mode: 'category', fy: null, drill: null, tableScroll: null, pageScroll: 0 };
 const session = { user: null, storeId: null, member: null, stopMembers: null };
 
 function fail(e) {
@@ -411,11 +411,13 @@ function setSeg(e, key) {
   const b = e.target.closest('button');
   if (!b) return;
   ui[key] = b.dataset.v;
+  if (key === 'mode') ui.drill = null; // 行の意味が変わるので内訳を閉じる
   b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
   renderReport();
 }
 $('#fy-select').addEventListener('change', (e) => {
   ui.fy = Number(e.target.value);
+  ui.drill = null;
   renderReport();
 });
 
@@ -440,39 +442,139 @@ function renderReport() {
     return `${y.slice(2)}/${Number(mm)}`;
   };
 
+  if (ui.drill) return renderDrill(lines, mLabel);
+
+  // 数字・見出しをタップすると内訳へ（0の欄は対象外）
+  const cell = (t, row, month, cls = '') => {
+    const v = val(t);
+    if (!v) return `<td class="${cls}"></td>`;
+    return `<td class="${cls}"><button class="cell" data-drill-row="${esc(row || '')}" data-drill-month="${esc(month || '')}">${v}</button></td>`;
+  };
   $('#report').innerHTML = `
     <div class="table-wrap">
       <table class="report">
         <thead><tr><th class="sticky">${ui.mode === 'kind' ? '品目' : '区分'}</th>${agg.months
-          .map((m) => `<th>${mLabel(m)}</th>`)
+          .map((m) =>
+            agg.monthTotals[m].bottles
+              ? `<th><button class="cell head" data-drill-row="" data-drill-month="${m}">${mLabel(m)}</button></th>`
+              : `<th>${mLabel(m)}</th>`,
+          )
           .join('')}<th>合計</th></tr></thead>
         <tbody>
           ${agg.rows
             .map(
               (r) =>
-                `<tr class="${r.name === UNCLASSIFIED ? 'unclassified' : ''}"><th class="sticky">${esc(r.name)}</th>${agg.months
-                  .map((m) => `<td>${val(r.months[m])}</td>`)
-                  .join('')}<td class="sum">${val(r.total)}</td></tr>`,
+                `<tr class="${r.name === UNCLASSIFIED ? 'unclassified' : ''}"><th class="sticky">${
+                  r.total.bottles
+                    ? `<button class="cell head" data-drill-row="${esc(r.name)}" data-drill-month="">${esc(r.name)}</button>`
+                    : esc(r.name)
+                }</th>${agg.months.map((m) => cell(r.months[m], r.name, m)).join('')}${cell(r.total, r.name, '', 'sum')}</tr>`,
             )
             .join('')}
         </tbody>
         <tfoot><tr><th class="sticky">合計</th>${agg.months
-          .map((m) => `<td>${val(agg.monthTotals[m])}</td>`)
-          .join('')}<td class="sum">${val(agg.total)}</td></tr></tfoot>
+          .map((m) => cell(agg.monthTotals[m], '', m))
+          .join('')}${cell(agg.total, '', '', 'sum')}</tr></tfoot>
       </table>
     </div>
-    <p class="muted small-note">売上は税抜の明細金額です。${
+    <p class="muted small-note">数字や見出しをタップすると内訳を確認できます。売上は税抜の明細金額です。${
       agg.rows.some((r) => r.name === UNCLASSIFIED && r.total.bottles)
-        ? '「未登録の商品」は商品タブで登録すると区分に振り分けられます（リットルは登録後に計算されます）。'
+        ? '「未登録の商品」は登録すると区分に振り分けられます。'
         : ''
     }</p>`;
 
-  // スマホでは最新のデータがある月が見えるように横スクロール
-  const lastIdx = agg.months.findLastIndex((m) => agg.monthTotals[m].bottles);
+  // スマホでは最新のデータがある月が見えるように横スクロール（内訳から戻ったときは元の位置）
   const wrap = $('#report .table-wrap');
+  if (ui.tableScroll != null) {
+    wrap.scrollLeft = ui.tableScroll;
+    ui.tableScroll = null;
+    return;
+  }
+  const lastIdx = agg.months.findLastIndex((m) => agg.monthTotals[m].bottles);
   const th = wrap.querySelectorAll('thead th')[lastIdx + 1];
   if (th && lastIdx > 2) wrap.scrollLeft = th.offsetLeft - wrap.clientWidth / 2;
 }
+
+// ---------- 内訳 ----------
+function renderDrill(lines, mLabel) {
+  const d = ui.drill;
+  const b = breakdown(lines, ui.fy, ui.mode, d);
+  const invoices = store.getState().invoices;
+  const sumText = (t) => `${fmt(t.bottles) || 0}本 ／ ${fmt(t.liters, 2) || '0.00'}L ／ ¥${fmt(t.sales) || 0}`;
+  const where = [
+    d.row || (ui.mode === 'kind' ? 'すべての品目' : 'すべての区分'),
+    d.month ? `${d.month.slice(0, 4)}年${Number(d.month.slice(5))}月` : `${ui.fy}年度（${ui.fy}/4〜${ui.fy + 1}/3）`,
+  ];
+  const unitText = (it) => {
+    const l = it.line;
+    if (/ケース/.test(l.unit || '') && it.bottles !== l.qty) return `${l.qty}ケース×${it.bottles / l.qty}本`;
+    return `${l.qty}${esc(l.unit || '')}`;
+  };
+  $('#report').innerHTML = `
+    <div class="card drill-head">
+      <button class="btn small" data-drill-back>‹ 集計表に戻る</button>
+      <h2>${esc(where[0])} <small>${esc(where[1])}</small></h2>
+      <p class="drill-total">${sumText(b.total)}</p>
+      <p class="muted">${b.groups.length}商品 ／ ${b.groups.reduce((s, g) => s + g.items.length, 0)}明細。商品をタップすると明細が開きます。</p>
+    </div>
+    ${b.groups
+      .map((g) => {
+        const isUnreg = !g.product;
+        return `<details class="card drill-group ${isUnreg ? 'unreg' : ''}">
+        <summary>
+          <div class="dg-name">${isUnreg ? '<span class="chip warn">未登録</span> ' : ''}${
+            g.product?.needsReview ? '<span class="chip warn">要確認</span> ' : ''
+          }${esc(g.name)}</div>
+          <div class="dg-meta">${!d.row ? `<span class="chip ok">${esc(g.rowName)}</span>` : ''}<span>${
+            g.product ? `${g.product.volumeMl}ml・${esc(g.product.kind)}` : g.sampleLine.specMl ? `${g.sampleLine.specMl}ml（規格）` : ''
+          }</span><b>${sumText(g)}</b></div>
+        </summary>
+        <div class="table-wrap inner">
+          <table class="lines-table">
+            <thead><tr><th>取引日</th><th>取引先</th><th>請求番号</th><th>数量</th><th>本数</th><th>金額(税抜)</th></tr></thead>
+            <tbody>${g.items
+              .map(
+                (it) => `<tr><td>${esc(it.line.date.slice(5))}</td><td class="cust">${esc(
+                  invoices[it.line.invoiceNo]?.customer || '',
+                )}</td><td>${esc(it.line.invoiceNo)}</td><td>${unitText(it)}</td><td>${fmt(it.bottles)}</td><td>¥${fmt(
+                  it.sales,
+                )}</td></tr>`,
+              )
+              .join('')}</tbody>
+          </table>
+        </div>
+        <div class="row end">${
+          isUnreg
+            ? `<button class="btn small primary" data-drill-register="${esc(g.key)}">商品を登録</button>`
+            : `<button class="btn small" data-drill-edit="${esc(g.product.id)}">商品を編集</button>`
+        }</div>
+      </details>`;
+      })
+      .join('')}
+    ${b.groups.length ? '' : '<p class="muted">該当する明細はありません</p>'}`;
+}
+
+$('#report').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if ('drillRow' in b.dataset) {
+    ui.tableScroll = $('#report .table-wrap')?.scrollLeft ?? null;
+    ui.pageScroll = window.scrollY;
+    ui.drill = { row: b.dataset.drillRow || null, month: b.dataset.drillMonth || null };
+    renderReport();
+    window.scrollTo(0, 0);
+  } else if ('drillBack' in b.dataset) {
+    ui.drill = null;
+    renderReport();
+    window.scrollTo(0, ui.pageScroll || 0);
+  } else if (b.dataset.drillEdit) {
+    openProductDialog({ product: store.getState().products.find((p) => p.id === b.dataset.drillEdit) });
+  } else if (b.dataset.drillRegister) {
+    const key = b.dataset.drillRegister.slice(2);
+    const line = store.getState().lines.find((l) => l.key === key);
+    if (line) openProductDialog({ fromLine: line });
+  }
+});
 
 $('#csv-btn').addEventListener('click', () => {
   const agg = aggregate(store.getState().lines, ui.fy, ui.mode);

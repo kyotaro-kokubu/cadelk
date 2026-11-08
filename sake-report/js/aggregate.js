@@ -24,6 +24,53 @@ export function fiscalYears(lines) {
   return [...set].sort((a, b) => b - a);
 }
 
+// 明細1行を集計上どう扱うか（集計表と内訳で同じ判定を使う）
+// 戻り値 null = 集計対象外（送料など）
+export function classifyLine(l, mode = 'category') {
+  const p = findProduct(l);
+  if (isExcluded(l, p)) return null;
+  const rowName = !p ? UNCLASSIFIED : mode === 'kind' ? p.kind : categoryFor(p.kind, p.volumeMl);
+  const bottles = bottlesOf(l, p);
+  const ml = p?.volumeMl ?? l.specMl ?? 0; // 未登録でもCSVの規格があればリットルを出す
+  return { product: p, rowName, bottles, liters: (bottles * ml) / 1000, sales: l.amount };
+}
+
+// 内訳：条件（年度・行・月）に当てはまる明細を、商品ごとにまとめる
+export function breakdown(lines, fy, mode, { row = null, month = null } = {}) {
+  const groups = new Map();
+  const total = { bottles: 0, liters: 0, sales: 0 };
+  for (const l of lines) {
+    if (fiscalYearOf(l.date) !== fy) continue;
+    if (month && l.date.slice(0, 7) !== month) continue;
+    const c = classifyLine(l, mode);
+    if (!c || (row && c.rowName !== row)) continue;
+    const gk = c.product ? `p:${c.product.id}` : `k:${l.key}`;
+    if (!groups.has(gk)) {
+      groups.set(gk, {
+        key: gk,
+        product: c.product,
+        name: c.product?.name || l.name,
+        rowName: c.rowName,
+        sampleLine: l,
+        items: [],
+        bottles: 0,
+        liters: 0,
+        sales: 0,
+      });
+    }
+    const g = groups.get(gk);
+    g.items.push({ line: l, ...c });
+    for (const t of [g, total]) {
+      t.bottles += c.bottles;
+      t.liters += c.liters;
+      t.sales += c.sales;
+    }
+  }
+  const list = [...groups.values()].sort((a, b) => b.bottles - a.bottles || a.name.localeCompare(b.name, 'ja'));
+  for (const g of list) g.items.sort((a, b) => a.line.date.localeCompare(b.line.date));
+  return { groups: list, total };
+}
+
 // mode: 'category'（報告表の容量区分） | 'kind'（酒類の品目）
 export function aggregate(lines, fy, mode = 'category') {
   const months = monthsOfFiscalYear(fy);
@@ -46,12 +93,9 @@ export function aggregate(lines, fy, mode = 'category') {
   for (const l of lines) {
     if (fiscalYearOf(l.date) !== fy) continue;
     const month = l.date.slice(0, 7);
-    const p = findProduct(l);
-    if (isExcluded(l, p)) continue; // 送料・クール便など
-    const rowName = !p ? UNCLASSIFIED : mode === 'kind' ? p.kind : categoryFor(p.kind, p.volumeMl);
-    const bottles = bottlesOf(l, p);
-    const ml = p?.volumeMl ?? l.specMl ?? 0; // 未登録でもCSVの規格があればリットルを出す
-    const liters = (bottles * ml) / 1000;
+    const c = classifyLine(l, mode);
+    if (!c) continue; // 送料・クール便など
+    const { rowName, bottles, liters } = c;
     const add = (t) => {
       t.bottles += bottles;
       t.liters += liters;
