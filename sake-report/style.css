@@ -269,7 +269,30 @@ table.report.official thead th { text-align: center; white-space: nowrap; }
 table.report.official td { min-width: 4.5em; }
 table.report.official thead th { padding-left: 6px; padding-right: 6px; font-size: 12px; }
 #customer-list li select { flex-shrink: 0; max-width: 9.5em; }
-#mode-seg { flex-wrap: wrap; }
 .reconcile { font-size: 13px; padding: 6px 10px; border-radius: 8px; margin: 0 0 8px; }
 .reconcile.ok { background: var(--ok-bg); color: var(--ok); }
 .reconcile.ng { background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+/* 集計タブの切り替え：見出し付きの固定の行。ボタンは等幅で、使えないときも消さずに薄く表示 */
+.card.controls { display: block; }
+.ctl-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.ctl { display: grid; grid-template-columns: 5em minmax(0, 1fr); align-items: center; gap: 8px; }
+.ctl-label { font-size: 13px; color: var(--muted); }
+.ctl select { width: 100%; }
+.ctl .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.ctl .seg button { padding: 8px 4px; white-space: nowrap; text-align: center; }
+.ctl .seg.disabled { border-style: dashed; }
+.ctl .seg.disabled button { color: var(--muted); background: var(--bg); cursor: not-allowed; }
+.ctl .seg.disabled button.on { background: var(--line); color: var(--muted); }
+.ctl-why { font-size: 12px; color: var(--muted); margin: 6px 0 0; min-height: 1.5em; }
+.fy-card { padding-top: 10px; padding-bottom: 10px; }
+@media (min-width: 720px) {
+  .ctl-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20px; }
+  .ctl-wide { grid-column: 1 / -1; }
+  .fy-card .ctl { max-width: calc(50% - 10px); }
+}
+details.official-card { margin-top: 20px; }
+details.official-card > summary { cursor: pointer; line-height: 1.6; }
+.official-title { font-weight: 600; font-size: 16px; }
+details.official-card[open] > summary { margin-bottom: 10px; }
+#official h3 { font-size: 15px; margin: 0 0 6px; }
+#official h3 small { font-weight: normal; color: var(--muted); margin-left: 6px; }

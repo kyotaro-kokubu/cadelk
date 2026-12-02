@@ -90,32 +90,53 @@
 
       <!-- 集計 -->
       <section id="tab-report" class="tab">
+        <div class="card fy-card">
+          <label class="ctl"><span class="ctl-label">年度</span><select id="fy-select"></select></label>
+        </div>
         <div class="card controls">
-          <label>年度 <select id="fy-select"></select></label>
-          <div class="seg" id="metric-seg">
-            <button data-v="bottles" class="on">本数</button>
-            <button data-v="liters">リットル</button>
-            <button data-v="sales">売上</button>
+          <h2>月別の集計</h2>
+          <div class="ctl-grid">
+            <div class="ctl ctl-wide">
+              <span class="ctl-label">表</span>
+              <div class="seg" id="mode-seg">
+                <button data-v="category" class="on">容量区分</button>
+                <button data-v="kind">酒類品目</button>
+                <button data-v="group">種類</button>
+              </div>
+            </div>
+            <div class="ctl">
+              <span class="ctl-label">数字</span>
+              <div class="seg" id="metric-seg">
+                <button data-v="bottles" class="on">本数</button>
+                <button data-v="liters">リットル</button>
+                <button data-v="sales">売上</button>
+              </div>
+            </div>
+            <div class="ctl">
+              <span class="ctl-label">月の基準</span>
+              <div class="seg" id="basis-seg">
+                <button data-v="trade" class="on">取引日</button>
+                <button data-v="invoice">請求日</button>
+              </div>
+            </div>
+            <div class="ctl">
+              <span class="ctl-label">税</span>
+              <div class="seg" id="tax-seg">
+                <button data-v="excl" class="on">税抜</button>
+                <button data-v="incl">税込</button>
+              </div>
+            </div>
           </div>
-          <div class="seg" id="tax-seg" hidden>
-            <button data-v="excl" class="on">税抜</button>
-            <button data-v="incl">税込</button>
-          </div>
-          <div class="seg" id="mode-seg">
-            <button data-v="category" class="on">容量区分</button>
-            <button data-v="kind">酒類品目</button>
-            <button data-v="group">種類</button>
-            <button data-v="official">報告書</button>
-          </div>
-          <div class="seg" id="basis-seg">
-            <button data-v="trade" class="on">取引日</button>
-            <button data-v="invoice">請求日</button>
-          </div>
+          <p class="ctl-why" id="ctl-why"></p>
         </div>
         <div id="report"></div>
         <div class="card row">
           <button class="btn" id="csv-btn">Excel用CSVを保存</button>
         </div>
+        <details class="card official-card" id="official-card">
+          <summary><span class="official-title">税務署の報告書</span> <span id="official-summary" class="muted"></span></summary>
+          <div id="official"></div>
+        </details>
       </section>
 
       <!-- 商品 -->

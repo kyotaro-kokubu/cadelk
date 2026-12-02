@@ -488,7 +488,7 @@ function savePref(k, v) {
 const taxLabel = () => (ui.tax === 'incl' ? '税込' : '税抜');
 function setSeg(e, key) {
   const b = e.target.closest('button');
-  if (!b) return;
+  if (!b || b.disabled) return;
   ui[key] = b.dataset.v;
   if (key === 'mode') ui.drill = null; // 行の意味が変わるので内訳を閉じる
   if (key === 'tax' || key === 'basis') savePref(key, ui[key]);
@@ -512,8 +512,7 @@ const rowHead = () => ({ kind: '品目', group: '種類' })[ui.mode] || '区分'
 
 function renderReport() {
   const lines = store.getState().lines;
-  const official = ui.mode === 'official';
-  const years = [...new Set([currentFy(), ...fiscalYears(lines, official ? 'trade' : ui.basis, store.getState().invoices)])].sort(
+  const years = [...new Set([currentFy(), ...fiscalYears(lines, ui.basis, store.getState().invoices), ...fiscalYears(lines)])].sort(
     (a, b) => b - a,
   );
   if (ui.fy == null) ui.fy = years[0];
@@ -523,10 +522,12 @@ function renderReport() {
 
   for (const [id, key] of [['#tax-seg', 'tax'], ['#basis-seg', 'basis'], ['#metric-seg', 'metric'], ['#mode-seg', 'mode']])
     $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === ui[key]));
-  $('#tax-seg').hidden = official || ui.metric !== 'sales';
-  $('#metric-seg').hidden = official;
-  $('#basis-seg').hidden = official;
-  if (official) return renderOfficial(lines);
+  // 使えない切り替えは消さずに薄く表示する（配置が動かないように）
+  const taxOff = ui.metric !== 'sales';
+  $('#tax-seg').classList.toggle('disabled', taxOff);
+  $('#tax-seg').querySelectorAll('button').forEach((x) => (x.disabled = taxOff));
+  $('#ctl-why').textContent = taxOff ? '税は「売上」のときだけ選べます' : '';
+  renderOfficial(lines);
   const agg = aggregate(lines, ui.fy, reportOpts());
   const digits = ui.metric === 'liters' ? 2 : 0;
   const val = (t) => fmt(t[ui.metric], digits);
@@ -690,7 +691,6 @@ $('#report').addEventListener('click', (e) => {
 });
 
 $('#csv-btn').addEventListener('click', () => {
-  if (ui.mode === 'official') return downloadOfficial();
   const agg = aggregate(store.getState().lines, ui.fy, reportOpts());
   const label = { bottles: '本数', liters: 'リットル', sales: `売上(${taxLabel()})` }[ui.metric];
   const rows = [[`${ui.fy}年度 ${label}`, ...agg.months, '合計']];
@@ -708,9 +708,13 @@ function renderOfficial(lines) {
   const rep = officialReport(lines, ui.fy, s.invoices, customerTypes());
   const nonRetail = Object.values(customerTypes()).filter((t) => t !== '小売').length;
   const n = (v) => (v ? v.toLocaleString('ja-JP') : '');
-  $('#report').innerHTML = `
-    <div class="card">
-      <h2>酒類の販売数量等報告書 <small>${ui.fy}年4月1日〜${ui.fy + 1}年3月31日</small></h2>
+  const sum = REPORT_COLUMNS.reduce((t, c) => t + rep.total[c], 0);
+  $('#official-summary').innerHTML = `${ui.fy}年度 合計 ${sum.toLocaleString('ja-JP')}L${
+    rep.pending.unregistered ? ` <span class="warn-text">未登録${rep.pending.unregistered}件</span>` : ''
+  }`;
+  $('#official').innerHTML = `
+    <div>
+      <h3>酒類の販売数量等報告書 <small>${ui.fy}年4月1日〜${ui.fy + 1}年3月31日</small></h3>
       <p class="muted">国税庁の様式と同じ品目・欄で、販売数量をリットルで出します（1リットル未満は四捨五入）。月は取引日で数えます。飲食店への販売は「小売」に入ります。他の酒販店への販売は、設定タブの「取引先の区分」で「対小売業者」などにしてください（今は${nonRetail ? `${nonRetail}件を小売以外に設定` : 'すべて小売'}）。</p>
       ${
         rep.pending.unregistered
@@ -737,8 +741,14 @@ function renderOfficial(lines) {
         )}<td class="muted">—</td></tr></tfoot>
       </table>
     </div>
-    <p class="muted small-note">3月末在庫数量は、在庫管理ができたら入るようになります。品目ごとの内訳は「酒類品目」の表でリットルを選ぶと確認できます（こちらは小数第2位まで）。</p>`;
+    <p class="muted small-note">3月末在庫数量は、在庫管理ができたら入るようになります。品目ごとの内訳は、上の月別の集計で「酒類品目」「リットル」「取引日」を選ぶと確認できます（こちらは小数第2位まで）。</p>
+    <div class="row"><button class="btn" id="official-csv">報告書の形でCSVを保存</button></div>`;
 }
+$('#official').addEventListener('click', (e) => {
+  if (e.target.closest('#official-csv')) downloadOfficial();
+});
+$('#official-card').open = loadPref('officialOpen', '0') === '1';
+$('#official-card').addEventListener('toggle', (e) => savePref('officialOpen', e.target.open ? '1' : '0'));
 
 function downloadOfficial() {
   const s = store.getState();
