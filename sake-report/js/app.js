@@ -949,6 +949,16 @@ $('#product-csv-input').addEventListener('change', async (e) => {
           <li>新しく追加：<b>${pl.creates.length}件</b>（うち要確認 ${pl.reviewNew}件）</li>
           <li>変更なし：${pl.unchanged}件</li>
           ${
+            pl.renamed.length
+              ? `<li>タノムで商品名が変わった商品：${pl.renamed.length}件（新しい商品にせず、今の商品に名前を追加します）</li>`
+              : ''
+          }
+          ${
+            pl.caseKept.length
+              ? `<li>入数がタノムと違う商品：${pl.caseKept.length}件（手で直した入数をそのまま使います）</li>`
+              : ''
+          }
+          ${
             pl.volumeConflicts.length
               ? `<li class="warn-text">容量がマスタと食い違う商品：${pl.volumeConflicts.length}件（書き換えずに「要確認」を付けます）</li>`
               : ''

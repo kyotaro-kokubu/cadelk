@@ -2,7 +2,7 @@
 // 取り込む項目：商品名・商品コード・規格（容量）・入数・注文単位・税区分・単価（参考値）
 // 在庫数・上代・バーコード・商品説明は取り込まない。
 import { parseCsv, specToMl } from './csv-parser.js';
-import { nameKey, cleanName } from './normalize.js';
+import { nameKey, cleanName, looseKey } from './normalize.js';
 import { guessProduct } from './master.js';
 
 const REQUIRED = ['商品名', '規格', '単価', '単価単位'];
@@ -83,15 +83,32 @@ const priceFields = (item) => ({
 export function planMasterUpdate(items, products) {
   const byCode = new Map();
   const byKey = new Map();
+  // 日付・ヴィンテージ違いを無視したキー。別の商品が同じキーになる場合は使わない
+  const byLoose = new Map();
   for (const p of products) {
     if (p.code && !byCode.has(p.code)) byCode.set(p.code, p);
-    for (const k of p.keys || []) if (!byKey.has(k)) byKey.set(k, p);
+    for (const k of p.keys || []) {
+      if (!byKey.has(k)) byKey.set(k, p);
+      const lk = looseKey(k);
+      if (lk.length < 4) continue;
+      const prev = byLoose.get(lk);
+      if (prev === undefined) byLoose.set(lk, p);
+      else if (prev && prev.id !== p.id) byLoose.set(lk, null);
+    }
   }
-  const plan = { updates: [], creates: [], unchanged: 0, priceChanged: 0, volumeConflicts: [], reviewNew: 0, autoFixed: 0 };
+  const plan = {
+    updates: [], creates: [], unchanged: 0, priceChanged: 0, volumeConflicts: [], reviewNew: 0, autoFixed: 0,
+    renamed: [], caseKept: [],
+  };
   const touched = new Set();
 
   for (const it of items) {
-    const p = byKey.get(it.key) || (it.code && byCode.get(it.code)) || null;
+    let p = byKey.get(it.key) || (it.code && byCode.get(it.code)) || null;
+    if (!p) {
+      // タノム側で商品名が変わった（日付表記の追加・削除など）商品は、既存の商品に名前を追加する
+      p = byLoose.get(looseKey(it.key)) || null;
+      if (p && !touched.has(p.id)) plan.renamed.push({ name: p.name, csvName: cleanName(it.rawName) });
+    }
     if (p && touched.has(p.id)) continue;
     if (!p) {
       const g = guessFor(it);
@@ -112,7 +129,11 @@ export function planMasterUpdate(items, products) {
     touched.add(p.id);
     const ch = {};
     if (it.code && p.code !== it.code) ch.code = it.code;
-    if (it.caseSize && p.caseSize !== it.caseSize) ch.caseSize = it.caseSize;
+    if (it.caseSize && p.caseSize !== it.caseSize) {
+      // 手で直した入数はタノムの値で上書きしない
+      if (p.manualEdit && p.caseSize) plan.caseKept.push({ name: p.name, master: p.caseSize, csv: it.caseSize });
+      else ch.caseSize = it.caseSize;
+    }
     for (const [k, v] of Object.entries(priceFields(it))) if ((p[k] ?? null) !== (v ?? null)) ch[k] = v;
     if ('unitPrice' in ch && p.unitPrice != null) plan.priceChanged++;
     if (!(p.keys || []).includes(it.key)) ch.keys = [...(p.keys || []), it.key];

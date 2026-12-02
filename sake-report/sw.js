@@ -1,5 +1,5 @@
 // オフラインでも開けるようにアプリ本体をキャッシュする
-const CACHE = 'sake-report-v14';
+const CACHE = 'sake-report-v15';
 const ASSETS = [
   './', 'index.html', 'style.css', 'manifest.webmanifest', 'icon.svg',
   'js/app.js', 'js/invoice-parser.js', 'js/csv-parser.js', 'js/product-csv.js', 'js/normalize.js', 'js/master.js', 'js/local-store.js', 'js/cloud-store.js', 'js/account.js', 'js/firebase.js', 'js/firebase-config.js', 'js/aggregate.js',
