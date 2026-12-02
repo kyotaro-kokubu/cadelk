@@ -6,7 +6,7 @@ import { configured, signInWithGoogle, watchAuth, logout } from './firebase.js';
 import { GROUPS, LIQUOR_KINDS, categoryFor, guessProduct, isNonProductName, groupOf, groupOfLine, labelOf } from './master.js';
 import { isTanomuCsv, parseTanomuCsv } from './csv-parser.js';
 import { isTanomuProductCsv, parseTanomuProductCsv, planMasterUpdate } from './product-csv.js';
-import { aggregate, breakdown, classifyLine, fiscalYears, fiscalYearOf, officialReport, customerIdOf, REPORT_COLUMNS, UNCLASSIFIED } from './aggregate.js';
+import { aggregate, breakdown, classifyLine, fiscalYears, fiscalYearOf, officialReport, customerIdOf, invoiceTaxes, reconcile, REPORT_COLUMNS, UNCLASSIFIED } from './aggregate.js';
 import { nameKey, cleanName } from './normalize.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -402,10 +402,8 @@ function invoiceBody(inv) {
     .getState()
     .lines.filter((l) => l.invoiceNo === inv.invoiceNo)
     .sort((a, b) => (a.lineNo || 0) - (b.lineNo || 0));
-  const byRate = new Map();
-  for (const l of lines) byRate.set(l.taxRate || 0, (byRate.get(l.taxRate || 0) || 0) + (l.amount || 0));
   const subtotal = lines.reduce((s, l) => s + (l.amount || 0), 0);
-  const taxes = [...byRate.entries()].filter(([r]) => r).map(([r, sub]) => [r, Math.floor((sub * r) / 100)]);
+  const taxes = invoiceTaxes(lines);
   const items = lines
     .map((l) => {
       const c = classifyLine(l, 'category');
@@ -546,6 +544,7 @@ function renderReport() {
     return `<td class="${cls}"><button class="cell" data-drill-row="${esc(row || '')}" data-drill-month="${esc(month || '')}">${v}</button></td>`;
   };
   $('#report').innerHTML = `
+    ${reconcileNote()}
     <div class="table-wrap">
       <table class="report">
         <thead><tr><th class="sticky">${rowHead()}</th>${agg.months
@@ -572,9 +571,9 @@ function renderReport() {
           .join('')}${cell(agg.total, '', '', 'sum')}</tr></tfoot>
       </table>
     </div>
-    <p class="muted small-note">${ui.basis === 'invoice' ? '月は請求日で分けています。' : '月は取引日（納品日）で分けています。'}数字や見出しをタップすると内訳を確認できます。売上は明細金額の合計で、「税込」は明細ごとの税率で計算します（請求書の消費税とは1円単位でずれることがあります）。${
+    <p class="muted small-note">${ui.basis === 'invoice' ? '月は請求日で分けています。' : '月は取引日（納品日）で分けています。'}数字や見出しをタップすると内訳を確認できます。売上は明細金額の合計で、「税込」は請求書と同じく請求書ごと・税率ごとに切り捨てた消費税を明細に配って計算します。${
       ui.mode === 'group'
-        ? '「種類」の表はすべての明細（送料を含む）を集計するので、請求日・税込で見ると取込タブの請求額と一致します。'
+        ? '「種類」の表はすべての明細（送料を含む）を集計するので、請求日・税込で見ると取込タブの請求額と1円単位で一致します。'
         : '食品・その他の商品・送料は、この表には入りません（「種類」の表で見られます）。'
     }${
       agg.rows.some((r) => r.name === UNCLASSIFIED && r.total.count)
@@ -592,6 +591,18 @@ function renderReport() {
   const lastIdx = agg.months.findLastIndex((m) => agg.monthTotals[m].count);
   const th = wrap.querySelectorAll('thead th')[lastIdx + 1];
   if (th && lastIdx > 2) wrap.scrollLeft = th.offsetLeft - wrap.clientWidth / 2;
+}
+
+// 照合：請求書の請求額と、明細から計算した税込の合計が全月で一致しているか（ずれていれば月と差額を出す）
+function reconcileNote() {
+  const { invoices, lines } = store.getState();
+  const r = reconcile(lines, ui.fy, invoices);
+  if (!r.invoiceCount) return '';
+  if (!r.diffs.length)
+    return `<p class="reconcile ok">✓ 請求書${fmt(r.invoiceCount)}件の請求額と、明細の合計（税込）が全ての月で一致しています</p>`;
+  return `<p class="reconcile ng">⚠ 請求額と明細の合計（税込）が合わない月があります：${r.diffs
+    .map((d) => `${esc(d.month)}（差 ${d.lines - d.invoices > 0 ? '+' : ''}${fmt(d.lines - d.invoices)}円）`)
+    .join('、')}。取込タブでその月の請求書を確認してください。</p>`;
 }
 
 // ---------- 内訳 ----------
