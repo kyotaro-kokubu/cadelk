@@ -19,7 +19,7 @@ export const SEED_VERSION = 1;
 let storeId = null;
 let user = null;
 let unsub = [];
-const cache = { products: [], invoices: {}, lines: [], store: null, ready: { products: false, invoices: false } };
+const cache = { products: [], invoices: {}, lines: [], customers: {}, store: null, ready: { products: false, invoices: false } };
 let keyIndex = new Map();
 let codeIndex = new Map();
 let looseIndex = new Map();
@@ -52,6 +52,11 @@ export function start(sid, currentUser, onChange) {
       cache.ready.invoices = true;
       notify('invoices');
     }),
+    // 取引先ごとの設定（報告書の卸売・小売の区分）
+    onSnapshot(collection(db, 'stores', sid, 'customers'), (snap) => {
+      cache.customers = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
+      notify('customers');
+    }),
   );
 }
 
@@ -61,6 +66,7 @@ export function stop() {
   cache.products = [];
   cache.invoices = {};
   cache.lines = [];
+  cache.customers = {};
   cache.store = null;
   cache.ready = { products: false, invoices: false };
   rebuildIndex();
@@ -78,7 +84,7 @@ function rebuildIndex() {
       if (lk.length < 4) continue;
       const prev = looseIndex.get(lk);
       if (prev === undefined) looseIndex.set(lk, p);
-      else if (prev && (prev.volumeMl !== p.volumeMl || prev.kind !== p.kind)) looseIndex.set(lk, null);
+      else if (prev && (prev.volumeMl !== p.volumeMl || prev.kind !== p.kind || prev.group !== p.group)) looseIndex.set(lk, null);
     }
     if (p.code && !codeIndex.has(p.code)) codeIndex.set(p.code, p);
   }
@@ -150,6 +156,11 @@ export async function applyProductPlan(plan, onProgress) {
   return ops.length;
 }
 
+// ---- 取引先 ----
+export function setCustomerType(id, name, type) {
+  return setDoc(doc(db, 'stores', storeId, 'customers', id), { name, type, updatedAt: serverTimestamp(), updatedBy: user.uid }, { merge: true });
+}
+
 // ---- 請求書 ----
 export const hasInvoice = (no) => !!cache.invoices[no];
 
@@ -175,7 +186,7 @@ export function exportJson() {
     ...i,
     lines: cache.lines.filter((l) => l.invoiceNo === i.invoiceNo),
   }));
-  return JSON.stringify({ storeName: cache.store?.name, products: cache.products, invoices }, null, 2);
+  return JSON.stringify({ storeName: cache.store?.name, products: cache.products, customers: cache.customers, invoices }, null, 2);
 }
 
 // 端末内（旧バージョン）のデータやバックアップをクラウドへ取り込む

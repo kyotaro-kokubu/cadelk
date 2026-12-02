@@ -262,3 +262,11 @@ dl.inv-sum { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; marg
 dl.inv-sum dt { color: var(--muted); text-align: right; }
 dl.inv-sum dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 dl.inv-sum .grand { color: var(--text); font-weight: 800; font-size: 14px; }
+
+/* 報告書の形の表・取引先の区分・商品の種類 */
+#pd-kind[hidden] { display: none; }
+table.report.official thead th { text-align: center; white-space: nowrap; }
+table.report.official td { min-width: 4.5em; }
+table.report.official thead th { padding-left: 6px; padding-right: 6px; font-size: 12px; }
+#customer-list li select { flex-shrink: 0; max-width: 9.5em; }
+#mode-seg { flex-wrap: wrap; }

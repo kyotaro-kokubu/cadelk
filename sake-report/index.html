@@ -104,6 +104,12 @@
           <div class="seg" id="mode-seg">
             <button data-v="category" class="on">容量区分</button>
             <button data-v="kind">酒類品目</button>
+            <button data-v="group">種類</button>
+            <button data-v="official">報告書</button>
+          </div>
+          <div class="seg" id="basis-seg">
+            <button data-v="trade" class="on">取引日</button>
+            <button data-v="invoice">請求日</button>
           </div>
         </div>
         <div id="report"></div>
@@ -150,6 +156,11 @@
           <ul class="simple" id="member-list"></ul>
           <div id="invite-area"></div>
         </div>
+        <div class="card" id="customers-card">
+          <h2>取引先の区分</h2>
+          <p class="muted">「報告書」の表で、どの欄に数えるかを決めます。飲食店（酒場・料理店など）への販売は「小売」です。他の酒販店への販売は「対小売業者」、卸売業者・酒類製造者への販売は「対卸売業者」にしてください。</p>
+          <div id="customer-list"></div>
+        </div>
         <div class="card" id="product-csv-card">
           <h2>商品マスタをタノムの商品CSVで更新</h2>
           <p class="muted">タノム管理画面からダウンロードした商品CSVを選ぶと、変更内容を確認してから反映できます。取り込むのは商品名・コード・規格（容量）・入数・注文単位・税区分・単価です（在庫数・上代・バーコードは取り込みません）。手で直した品目・容量・入数は上書きしません。タノムで商品名が変わった商品（賞味期限の日付の有無など）は、新しい商品にせず今の商品につなぎます。</p>
@@ -195,8 +206,9 @@
           <label>容量(ml) <input name="volumeMl" type="number" inputmode="numeric" required /></label>
           <label>入数(ケース) <input name="caseSize" type="number" inputmode="numeric" /></label>
         </div>
-        <label>酒類の品目 <select name="kind"></select></label>
-        <p class="muted">報告表の区分：<b id="pd-category"></b><br><span id="pd-price"></span></p>
+        <label>商品の種類 <select name="group"></select></label>
+        <label id="pd-kind">酒類の品目 <select name="kind"></select></label>
+        <p class="muted">集計表の区分：<b id="pd-category"></b><br><span id="pd-price"></span></p>
         <div id="pd-alias"></div>
         <div class="row end">
           <button value="cancel" class="btn" formnovalidate>キャンセル</button>

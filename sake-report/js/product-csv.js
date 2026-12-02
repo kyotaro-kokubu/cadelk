@@ -57,19 +57,23 @@ export function parseTanomuProductCsv(text) {
   return items;
 }
 
-// CSVの1商品から、品目・容量の推測と「要確認」の判定をする
+// CSVの1商品から、種類・品目・容量の推測と「要確認」の判定をする
 function guessFor(item) {
   const g = guessProduct(item.rawName, item.specMl, item.taxRate);
-  let kind = g.kind;
-  if (item.cats.includes(CAT_NONALC)) kind = '酒類以外';
+  let { kind, group } = g;
+  if (item.cats.includes(CAT_NONALC) && group === '酒類') {
+    group = 'ノンアル飲料';
+    kind = null;
+  }
   const volumeMl = item.specMl || g.volumeMl;
   const needsReview =
+    group !== '酒類' ||
     kind !== '果実酒' ||
     item.cats.includes(CAT_LIQUEUR) ||
     item.cats.includes(CAT_NONALC) ||
     !item.specMl ||
     !STANDARD_ML.includes(volumeMl);
-  return { kind, volumeMl, needsReview };
+  return { kind, group, volumeMl, needsReview };
 }
 
 const priceFields = (item) => ({
@@ -119,6 +123,7 @@ export function planMasterUpdate(items, products) {
         volumeMl: g.volumeMl,
         caseSize: it.caseSize,
         kind: g.kind,
+        group: g.group,
         keys: [it.key],
         source: 'tanomu-csv',
         needsReview: g.needsReview,
@@ -143,6 +148,7 @@ export function planMasterUpdate(items, products) {
       const g = guessFor(it);
       if (p.volumeMl !== g.volumeMl) ch.volumeMl = g.volumeMl;
       if (p.kind !== g.kind) ch.kind = g.kind;
+      if (p.group !== g.group) ch.group = g.group;
       if (p.needsReview !== g.needsReview) ch.needsReview = g.needsReview;
       if (!g.needsReview) plan.autoFixed++;
     } else if (it.specMl && p.volumeMl !== it.specMl && !p.manualEdit) {

@@ -1,29 +1,59 @@
-// 酒類の品目と、販売数量報告表の区分
-
-export const KINDS = [
+// 酒類の品目（国税庁「酒類の販売数量等報告書」の行の順）
+export const LIQUOR_KINDS = [
+  '清酒',
+  '合成清酒',
+  '連続式蒸留焼酎',
+  '単式蒸留焼酎',
+  'みりん',
+  'ビール',
   '果実酒',
   '甘味果実酒',
-  'ビール',
-  '発泡酒',
-  'スピリッツ',
-  'リキュール',
   'ウイスキー',
   'ブランデー',
-  '清酒',
-  '焼酎',
+  '原料用アルコール',
+  '発泡酒',
   'その他の醸造酒',
-  '酒類以外',
-  '集計対象外',
+  'スピリッツ',
+  'リキュール',
+  '雑酒',
 ];
+
+// 商品の種類。酒類の報告に入るのは「酒類」だけ（ノンアル飲料は社内の表の「ジュース」行にだけ入る）
+export const GROUPS = ['酒類', 'ノンアル飲料', '食品', 'その他の商品', '送料・手数料'];
+export const NON_LIQUOR = GROUPS.slice(1);
 
 // 送料・手数料など、商品ではない明細（数量・売上の集計から除く）
 const NON_PRODUCT_RE = /^(送料|クール便|配送料|運賃|代引|手数料|振込手数料|値引|割引|調整)/;
 export function isNonProductName(name) {
   return NON_PRODUCT_RE.test(String(name || '').trim());
 }
+
+// 商品の種類（以前の版で登録した商品は品目から判断する）
+export function groupOf(p) {
+  if (!p) return null;
+  if (p.group) return p.group;
+  if (p.kind === '酒類以外') return 'ノンアル飲料';
+  if (p.kind === '集計対象外') return isNonProductName(p.name) ? '送料・手数料' : 'その他の商品';
+  return '酒類';
+}
+// 明細の種類（未登録の商品は null。送料などは名前で判断）
+export function groupOfLine(line, product) {
+  if (product) return groupOf(product);
+  return isNonProductName(line.name) ? '送料・手数料' : null;
+}
+// 酒類の品目（以前の「焼酎」は単式蒸留焼酎として扱う）
+export function kindOf(p) {
+  if (groupOf(p) !== '酒類') return null;
+  if (p.kind === '焼酎') return '単式蒸留焼酎';
+  return LIQUOR_KINDS.includes(p.kind) ? p.kind : '果実酒';
+}
+// 一覧などに出す名前（酒類は品目、それ以外は種類）
+export const labelOf = (p) => (groupOf(p) === '酒類' ? kindOf(p) : groupOf(p));
+
+// 本数・リットルの集計（容量区分・酒類品目の表）に入れない明細か
 export function isExcluded(line, product) {
-  if (product) return product.kind === '集計対象外';
-  return isNonProductName(line.name);
+  const g = groupOfLine(line, product);
+  return g !== null && g !== '酒類' && g !== 'ノンアル飲料';
 }
 
 // 坂田さんのExcel表の行の並び
@@ -41,13 +71,15 @@ export const CATEGORY_ORDER = [
   'ジュース',
 ];
 
-const SPIRITS = ['スピリッツ', 'ウイスキー', 'ブランデー', '焼酎'];
+const SPIRITS = ['スピリッツ', 'ウイスキー', 'ブランデー', '連続式蒸留焼酎', '単式蒸留焼酎', '原料用アルコール'];
 
-// 品目と容量から報告表の区分を決める
-export function categoryFor(kind, volumeMl) {
-  const v = Number(volumeMl) || 0;
-  if (kind === '集計対象外') return '集計対象外';
-  if (kind === '酒類以外') return 'ジュース';
+// 坂田さんの集計表の区分。product を渡す。酒類・ノンアル飲料以外は null（この表に入らない）
+export function categoryFor(p) {
+  const g = groupOf(p);
+  if (g === 'ノンアル飲料') return 'ジュース';
+  if (g !== '酒類') return null;
+  const kind = kindOf(p);
+  const v = Number(p.volumeMl) || 0;
   if (kind === 'ビール' || kind === '発泡酒') return 'ビール';
   if (kind === 'リキュール') return `リキュール${v}ml`;
   if (SPIRITS.includes(kind)) return `蒸留酒${v}ml`;
@@ -71,7 +103,9 @@ export function guessProduct(name, specMl, taxRate) {
   else if (/200\s*ml|ミニ/i.test(n)) volumeMl = 200;
 
   let kind = '果実酒';
-  if (Number(taxRate) === 8 || /ビナグレ|ビネガー|ヴィネガー|バルサミコ|オイル|ジュース|ノンアル|モスト/.test(n)) kind = '酒類以外';
+  let group = '酒類';
+  if (/ビナグレ|ビネガー|ヴィネガー|バルサミコ|オイル|ハーブ|バジル|はちみつ|蜂蜜|ジャム|パスタ|チーズ|サラミ|生ハム|塩/.test(n)) group = '食品';
+  else if (Number(taxRate) === 8 || /ジュース|ノンアル|モスト|0\.0(?!\d)/.test(n)) group = 'ノンアル飲料';
   else if (/シードル|シードラ|サイダー|ポワレ/.test(n)) kind = '果実酒'; // シードルは酒税法上の果実酒
   else if (/ビール|IPA|ペール・?エール|ラガー|ピルスナー|エストレージャ|ダブルモルト|ダムレモン/i.test(n) || volumeMl === 330)
     kind = 'ビール';
@@ -82,9 +116,10 @@ export function guessProduct(name, specMl, taxRate) {
   else if (/リキュール|リモンチェッロ|リモネッロ|(?<!ネグロ・?)アマーロ|ミルト|リクリツィア/.test(n)) kind = 'リキュール';
   else if (/フィノ|アモンティ|パロ・?コルタ|オロロソ|ペドロ・?ヒメネス|ペール・?クリーム|クリーム|マルサラ|ヴェルモット|ベルモット|ポート|シェリー|モスカテル|ラタフィア|Unusual/i.test(n))
     kind = '甘味果実酒';
-  if (isNonProductName(n)) kind = '集計対象外';
+  if (isNonProductName(n)) group = '送料・手数料';
+  if (group !== '酒類') kind = null;
 
-  return { volumeMl, kind, caseSize: 6 };
+  return { volumeMl, kind, group, caseSize: 6 };
 }
 
 // 明細行の本数（ケース単位は入数を掛ける）

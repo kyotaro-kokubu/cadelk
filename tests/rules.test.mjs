@@ -68,6 +68,7 @@ test('オーナーは店舗を作成でき、データを読み書きできる',
   const db = dbOf(OWNER);
   await assertSucceeds(setDoc(doc(db, 'stores', SID, 'products', 'p1'), { name: 'x' }));
   await assertSucceeds(getDoc(doc(db, 'stores', SID, 'products', 'p1')));
+  await assertSucceeds(setDoc(doc(db, 'stores', SID, 'customers', 'c_001'), { type: '対小売業者' }));
 });
 
 test('部外者は店舗のデータを読めない・書けない', async () => {
@@ -77,6 +78,8 @@ test('部外者は店舗のデータを読めない・書けない', async () =>
   await assertFails(getDoc(doc(db, 'stores', SID, 'products', 'p1')));
   await assertFails(setDoc(doc(db, 'stores', SID, 'invoices', 'i1'), { total: 1 }));
   await assertFails(getDocs(collection(db, 'stores', SID, 'invoices')));
+  await assertFails(setDoc(doc(db, 'stores', SID, 'customers', 'c_001'), { type: '小売' }));
+  await assertFails(getDocs(collection(db, 'stores', SID, 'customers')));
 });
 
 test('未ログインでは何も読めない', async () => {

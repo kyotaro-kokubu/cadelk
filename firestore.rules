@@ -107,6 +107,9 @@ service cloud.firestore {
       match /invoices/{iid} {
         allow read, write: if isMember(sid);
       }
+      match /customers/{cid} {
+        allow read, write: if isMember(sid);
+      }
     }
   }
 }

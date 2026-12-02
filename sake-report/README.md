@@ -41,8 +41,8 @@ cd /Users/kokubunkyoutarou/Development/ca.del.k && npm run test:rules
 | `js/cloud-store.js` | 商品マスタ・請求書の同期（Firestore） |
 | `js/invoice-parser.js` | 請求書PDF → 明細（pdf.js の文字座標から表の列を判定） |
 | `js/normalize.js` | 商品名の正規化（化けた国旗絵文字・【キャンペーン】表記を除去） |
-| `js/master.js` | 酒類品目・報告表区分、容量の推測、ケース→本数換算 |
-| `js/aggregate.js` | 年度（4月〜翌3月）の月別集計 |
+| `js/master.js` | 商品の種類（酒類／ノンアル飲料／食品／その他／送料・手数料）、酒類16品目、集計表区分、容量の推測、ケース→本数換算 |
+| `js/aggregate.js` | 年度（4月〜翌3月）の月別集計（取引日／請求日）、国税庁の報告書の形の表 |
 | `js/local-store.js` | 旧バージョン（端末内保存）のデータ読み出し・移行用 |
 | `js/csv-parser.js` | タノムの請求CSV → 請求書・明細 |
 
