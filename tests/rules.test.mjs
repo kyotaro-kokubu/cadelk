@@ -69,7 +69,7 @@ test('オーナーは店舗を作成でき、データを読み書きできる',
   await assertSucceeds(setDoc(doc(db, 'stores', SID, 'products', 'p1'), { name: 'x' }));
   await assertSucceeds(getDoc(doc(db, 'stores', SID, 'products', 'p1')));
   await assertSucceeds(setDoc(doc(db, 'stores', SID, 'customers', 'c_001'), { type: '対小売業者' }));
-  for (const c of ['deliveries', 'purchases']) await assertSucceeds(setDoc(doc(db, 'stores', SID, c, 'x1'), { date: '2026/12/01' }));
+  for (const c of ['deliveries', 'purchases', 'stocks']) await assertSucceeds(setDoc(doc(db, 'stores', SID, c, 'x1'), { date: '2026/12/01' }));
 });
 
 test('部外者は店舗のデータを読めない・書けない', async () => {
@@ -81,7 +81,7 @@ test('部外者は店舗のデータを読めない・書けない', async () =>
   await assertFails(getDocs(collection(db, 'stores', SID, 'invoices')));
   await assertFails(setDoc(doc(db, 'stores', SID, 'customers', 'c_001'), { type: '小売' }));
   await assertFails(getDocs(collection(db, 'stores', SID, 'customers')));
-  for (const c of ['deliveries', 'purchases']) {
+  for (const c of ['deliveries', 'purchases', 'stocks']) {
     await assertFails(getDocs(collection(db, 'stores', SID, c)));
     await assertFails(setDoc(doc(db, 'stores', SID, c, 'x1'), { date: '2026/12/01' }));
   }

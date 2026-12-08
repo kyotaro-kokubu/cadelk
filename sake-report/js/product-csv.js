@@ -1,10 +1,10 @@
 // タノム管理画面の「商品CSV」から商品マスタを更新する
 // 取り込む項目：商品名・商品コード・規格（容量）・入数・注文単位・税区分・単価（参考値）
-// 在庫数・上代・バーコード・商品説明は取り込まない。
+// 在庫数は商品マスタとは別に、取り込んだ日の在庫として残す（stockOf）。上代・バーコード・商品説明は取り込まない。
 import { parseCsv, specToMl } from './csv-parser.js';
 import { nameKey, cleanName, looseKey } from './normalize.js';
 import { guessProduct } from './master.js';
-import { countryOf, makesOf, styleFromCategories } from './style.js';
+import { OTHER_STYLE, countryOf, makesOf, styleFromCategories } from './style.js';
 
 const REQUIRED = ['商品名', '規格', '単価', '単価単位'];
 // タノムのカテゴリ番号（管理画面の大分類）
@@ -53,10 +53,16 @@ export function parseTanomuProductCsv(text) {
       unitPrice: num(col(r, '単価')),
       taxRate: num(String(col(r, '税区分')).replace('%', '')),
       cats,
+      stock: num(col(r, '在庫数')),
+      sale: col(r, '商品種別').trim() === '特価品' ? '特価品' : '',
     });
   }
   return items;
 }
+
+// 分析用の在庫（在庫数が空欄の商品は、数を管理していないので入れない）
+export const stockOf = (items) =>
+  items.filter((x) => x.stock !== null).map((x) => ({ key: x.key, code: x.code, name: cleanName(x.rawName), unit: x.orderUnit, price: x.unitPrice || 0, qty: x.stock, sale: x.sale }));
 
 // CSVの1商品から、種類・品目・容量の推測と「要確認」の判定をする
 function guessFor(item) {
@@ -78,7 +84,8 @@ function guessFor(item) {
 }
 
 // 分析用のタイプ・造り・国（カテゴリと商品名の絵文字から）
-const styleFields = (item) => ({ style: styleFromCategories(item.cats), makes: makesOf(item.rawName), country: countryOf(item.rawName) });
+// 「リキュール・その他」だけの果実酒（甘口など）は、ワインのタイプに入れない
+const styleFields = (item, kind) => ({ style: styleFromCategories(item.cats) || (kind === '果実酒' && item.cats.includes(CAT_LIQUEUR) ? OTHER_STYLE : null), makes: makesOf(item.rawName), country: countryOf(item.rawName) });
 
 const priceFields = (item) => ({
   unitPrice: item.unitPrice,
@@ -132,7 +139,7 @@ export function planMasterUpdate(items, products) {
         source: 'tanomu-csv',
         needsReview: g.needsReview,
         ...priceFields(it),
-        ...styleFields(it),
+        ...styleFields(it, g.kind),
       });
       continue;
     }
@@ -145,9 +152,9 @@ export function planMasterUpdate(items, products) {
       else ch.caseSize = it.caseSize;
     }
     for (const [k, v] of Object.entries(priceFields(it))) if ((p[k] ?? null) !== (v ?? null)) ch[k] = v;
-    const st = styleFields(it);
+    const st = styleFields(it, p.kind);
     // 手で選んだタイプは上書きしない
-    if (st.style && st.style !== p.style && !p.styleManual) {
+    if (st.style && st.style !== p.style && !p.styleManual && !(p.style && st.style === OTHER_STYLE)) {
       ch.style = st.style;
       plan.styled++;
     }

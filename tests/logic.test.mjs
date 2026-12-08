@@ -6,8 +6,9 @@ import { parseTanomuDeliveryCsv, isTanomuDeliveryCsv, matchDeliveries } from '..
 import { parseTanomuCsv } from '../sake-report/js/csv-parser.js';
 import { parsePurchaseJson, checkPurchase, effectivePurchases, planImport } from '../sake-report/js/purchases.js';
 import { monthProgress, addMonths } from '../sake-report/js/progress.js';
-import { styleFromCategories, typeOfStyle, countryOf, makesOf } from '../sake-report/js/style.js';
-import { monthlyMix, monthsOf, yearOf } from '../sake-report/js/mix.js';
+import { styleFromCategories, typeOfStyle, guessStyle, countryOf, makesOf } from '../sake-report/js/style.js';
+import { parseTanomuProductCsv, planMasterUpdate, stockOf } from '../sake-report/js/product-csv.js';
+import { monthlyMix, monthsOf, stockBalance, yearOf } from '../sake-report/js/mix.js';
 
 const H = ['請求No','請求先会員名','金額','請求金額','承認日','取引先名','伝票日付','伝票No','発送時コメント','送料','その他','税抜金額','商品名','規格・入数/単位','単価','数量','単位','商品金額','消費税区分','消費税率','備考'];
 const csv = (rows) => ['[対象月],2026年 1月', H.map((h) => `[${h}]`).join(','), ...rows.map((r) => H.map((h) => r[h] ?? '').join(',')), '※ 請求一括の消費税は…'].join('\r\n');
@@ -169,4 +170,41 @@ test('スタイル', () => {
   assert.equal(monthsOf(2026, 'fiscal').at(-1), '2027/03');
   const m = monthlyMix([{ date: '2026/12/01', key: 'a', name: 'a', qty: 2, amount: 10 }], () => ({ group: '酒類', kind: '果実酒', style: '赤' }));
   assert.deepEqual(m.get('2026/12').types['赤'], { sales: 10, bottles: 2 });
+});
+
+test('今月：週ごとの売上と仕入。未取込の週、インフォマートは別の行', () => {
+  const s = (date, amount, source = 'tanomu') => ({ date, amount, source });
+  const sales = [s('2026/11/07', 10), s('2026/11/08', 20), s('2026/11/30', 5), s('2026/11/20', 100, 'infomart'), s('2026/12/01', 7), s('2026/12/09', 8)];
+  const w = monthProgress(sales, [{ date: '2026/12/16', amount: 30, use: '在庫用' }], '2026/12', '2026/12/16').weeks;
+  assert.deepEqual(w.rows.map((r) => [r.from, r.to, r.state, r.until, r.sales, r.prev, r.purchases]), [
+    [1, 7, 'in', null, 7, 10, 0], [8, 14, 'in', 9, 8, 20, 0], [15, 21, 'none', null, 0, 0, 30], [22, 28, 'future', null, 0, 0, null], [29, 31, 'future', null, 0, 5, null],
+  ]);
+  assert.deepEqual([w.infomart, w.total], [{ sales: 0, prev: 100 }, { sales: 15, prev: 135, purchases: 30 }]);
+  assert.equal(monthProgress(sales, [], '2026/11', '2026/12/16').weeks.rows.at(-1).to, 30);
+  assert.equal(monthProgress([s('2026/02/03', 1)], [], '2026/02', '2026/12/16').weeks.rows.length, 4);
+});
+
+test('タイプ：価格帯付きのカテゴリ、商品名からの推測、甘味果実酒はワイン以外', () => {
+  assert.equal(styleFromCategories(['011', '白3500']), '白');
+  assert.deepEqual(['テスト/キャンティ', 'テスト カベルネ・ソーヴィニヨン', 'テスト シャルドネ', 'テスト ロザート スプマンテ', 'テスト ブラン・ド・ブラン', 'テスト ヴィブランス', 'テスト ネグロアマーロ ビアンコ', 'テスト シードル', 'テスト ヴィンサント'].map(guessStyle),
+    ['赤', '赤', '白', 'ロゼ泡', 'その他の泡', null, null, 'その他の泡', 'その他']);
+  const type = (p) => [...monthlyMix([{ date: '2026/11/01', name: 'x', key: 'x', qty: 1, amount: 1 }], () => ({ id: 1, name: 'x', kind: '果実酒', ...p })).values()][0].types;
+  assert.equal(type({ kind: '甘味果実酒' })['ワイン以外'].sales, 1);
+  assert.equal(type({ name: 'テスト ロッソ' })['赤'].sales, 1);
+  assert.equal(type({ name: 'テスト ロッソ', style: '白' })['白'].sales, 1);
+  assert.equal(type({ name: 'テスト', style: 'その他' })['ワイン以外'].sales, 1);
+});
+
+test('在庫：商品CSVから残し、売上と並べ、動いていない商品を出す', () => {
+  const items = parseTanomuProductCsv('商品コード,商品名,規格,単価,単価単位,注文単位,税区分,入数,在庫数,商品種別,カテゴリ\n,赤A,750ml,1000,本,本,10%,,6,通常商品,003\n,白B,750ml,2000,本,本,10%,,3,特価品,002\n,白C,750ml,2000,本,本,10%,,,通常商品,002\n,甘口D,750ml,900,本,本,10%,,4,通常商品,010');
+  const st = stockOf(items);
+  assert.deepEqual(st.map((x) => x.qty), [6, 3, 4]);
+  const products = planMasterUpdate(items, []).creates.map((p, i) => ({ id: `p${i}`, ...p }));
+  assert.equal(products[3].style, 'その他');
+  const find = (l) => products.find((p) => p.keys.includes(l.key)) || null;
+  const sold = [{ date: '2026/10/05', key: items[0].key, name: '赤A', qty: 2, amount: 2000 }, { date: '2026/06/05', key: items[1].key, name: '白B', qty: 1, amount: 2000 }];
+  const b = stockBalance(st, sold, find, ['2026/09', '2026/10', '2026/11'], '2026/09/01');
+  assert.deepEqual([b.types.赤, b.types.白], [{ sales: 2000, bottles: 2, stock: 6, value: 6000 }, { sales: 0, bottles: 0, stock: 3, value: 6000 }]);
+  assert.equal(b.all.stock, 9);
+  assert.deepEqual(b.idle.map((x) => [x.name, x.sale, x.last]), [['白B', '特価品', '2026/06/05']]);
 });

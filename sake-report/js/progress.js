@@ -40,16 +40,46 @@ export function monthProgress(sales, purchases, ym, today) {
     sales: mine.reduce((s, x) => s + x.amount, 0),
     salesPrev: at(base, prev, day),
     salesLastYear: at(base, lastYear, day),
-    through: { tanomu: last(past.filter((s) => s.source !== 'infomart')), infomart: last(past.filter((s) => s.source === 'infomart')) },
     purchases: bought.reduce((s, x) => s + x.amount, 0),
     byUse,
     hasPurchases: bought.length > 0,
     buyDay,
     purchasesPrev: at(purchases, prev, buyDay),
+    weeks: weeksOf(mine, sales, bought, ym, prev, current, last(mine.filter((s) => s.source !== 'infomart')), today),
     curves: {
       sales: cumulative(mine, ym).slice(0, day),
       purchases: cumulative(bought, ym).slice(0, buyDay),
       prev: has(base, prev) ? cumulative(base, prev) : [],
     },
+  };
+}
+
+// 1〜7日、8〜14日…と7日ごと（どの週も同じ曜日が1回ずつ入る）。タノムの売上・前月の同じ週・仕入
+// インフォマートは請求後にまとめて入るので、週に分けずに1行にする
+const WEEKS = [[1, 7], [8, 14], [15, 21], [22, 28], [29, 31]];
+function weeksOf(mine, sales, bought, ym, prev, current, through, today) {
+  const sum = (list, m, [a, b]) => list.filter((x) => x.date.slice(0, 7) === m && Number(x.date.slice(8)) >= a && Number(x.date.slice(8)) <= b).reduce((s, x) => s + x.amount, 0);
+  const tanomu = (list) => list.filter((s) => s.source !== 'infomart');
+  const infomart = (list) => list.filter((s) => s.source === 'infomart');
+  const hasPrev = sales.some((s) => s.date.slice(0, 7) === prev);
+  const thru = current ? Number(through.slice(8)) || 0 : 31;
+  const now = current ? Number(today.slice(8)) : 31;
+  const rows = WEEKS.filter(([a]) => a <= daysIn(ym)).map(([a, z]) => {
+    const b = Math.min(z, daysIn(ym));
+    return {
+      from: a, to: b,
+      // 未取込：始まっているのに納品書がまだない週。until：途中まで取り込んである週
+      state: thru >= a ? 'in' : now >= a ? 'none' : 'future',
+      until: thru >= a && thru < b ? thru : null,
+      sales: sum(tanomu(mine), ym, [a, b]),
+      prev: hasPrev && a <= daysIn(prev) ? sum(tanomu(sales), prev, [a, z]) : null,
+      purchases: now >= a ? sum(bought, ym, [a, b]) : null,
+    };
+  });
+  const all = [1, 31];
+  return {
+    rows,
+    infomart: { sales: sum(infomart(mine), ym, all), prev: hasPrev ? sum(infomart(sales), prev, all) : null },
+    total: { sales: sum(mine, ym, all), prev: hasPrev ? sum(sales, prev, all) : null, purchases: sum(bought, ym, all) },
   };
 }

@@ -5,7 +5,6 @@ import { derived, today } from './derived.js';
 import { monthProgress, addMonths, daysIn } from './progress.js';
 
 let ym = null;
-const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8))}` : '');
 
 bindTips($('#month'));
 $('#month').addEventListener('click', (e) => {
@@ -28,8 +27,6 @@ export function renderMonth() {
   const m = Number(ym.slice(5));
   const same = (n) => (r.current ? `${n}の同じ時点` : n);
   const cmp = (label, v) => `<div class="cmp"><span>${label}</span><b class="${v == null ? 'none' : ''}">${v == null ? 'データなし' : yen(v)}</b></div>`;
-  const ymd = (x) => (x.slice(0, 4) === now.slice(0, 4) ? '' : `${x.slice(0, 4)}/`) + md(x);
-  const through = [r.through.tanomu && `タノム ${ymd(r.through.tanomu)}`, r.through.infomart && `インフォマート ${ymd(r.through.infomart)}`].filter(Boolean).join('・');
   // 大口の取り寄せなど、区分を付けたものがあるときだけ内訳を出す
   const others = Object.entries(r.byUse).filter(([k, v]) => k !== '在庫用' && v);
   const review = s.products.filter((p) => p.needsReview).length;
@@ -45,12 +42,12 @@ export function renderMonth() {
       <button class="btn small" data-month-move="-1" aria-label="前の月">‹</button>
       <b>${ym.slice(0, 4)}年${m}月</b>
       <button class="btn small" data-month-move="1" aria-label="次の月" ${r.current ? 'disabled' : ''}>›</button>
-      <span class="muted">${r.current ? `${md(now)} 時点・` : ''}金額は税抜</span>
+      <span class="muted">金額は税抜</span>
     </div>
     ${todo.map(([to, t]) => `<button class="todo-bar" data-goto="${to}"><span>${t}</span><span aria-hidden="true">›</span></button>`).join('')}
     <div class="two-col">
       <div class="card">
-        <div class="card-head"><h2>売上</h2><span class="muted">${through ? `${through} まで` : ''}</span></div>
+        <div class="card-head"><h2>売上</h2><span class="muted">${r.tanomuOnly ? 'インフォマートは請求後に加わります' : ''}</span></div>
         ${
           r.sales || !r.current
             ? `<p class="big">${yen(r.sales)}</p>`
@@ -59,7 +56,7 @@ export function renderMonth() {
         <div class="cmps">${cmp(same('前月'), r.salesPrev)}${cmp(same('前年'), r.salesLastYear)}</div>
         ${
           r.current && r.day
-            ? `<p class="muted note">「同じ時点」は、取り込んである${r.day}日までで比べています。${r.tanomuOnly ? 'インフォマートは請求後に入るので、比べる金額もタノムだけです。' : ''}</p>`
+            ? `<p class="muted note">前月・前年も${r.day}日まで${r.tanomuOnly ? 'のタノムの売上' : ''}で比べています。</p>`
             : ''
         }
       </div>
@@ -70,12 +67,25 @@ export function renderMonth() {
         <div class="cmps">${cmp(same('前月'), r.purchasesPrev)}</div>
       </div>
     </div>
+    ${weekTable(r, m)}
     <div class="card">
       <div class="card-head"><h2>日ごとの累計</h2>
         <span class="legend"><span><i class="ln" style="background:var(--text)"></i>売上</span><span><i class="ln" style="background:var(--accent)"></i>仕入</span><span><i class="ln" style="background:#b9adb1"></i>前月の売上${r.tanomuOnly ? '（タノム）' : ''}</span></span>
       </div>
       ${chart(r)}
     </div>`;
+}
+
+function weekTable({ weeks: w, ym }, m) {
+  const pm = Number(addMonths(ym, -1).slice(5));
+  const cell = (v) => `<td>${v == null ? '<span class="muted">—</span>' : num(v) || 0}</td>`;
+  const sales = (x) => (x.state === 'in' ? cell(x.sales) : `<td><span class="muted">${x.state === 'none' ? '未取込' : '—'}</span></td>`);
+  const im = w.infomart;
+  return `<div class="card"><div class="card-head"><h2>週ごとの売上と仕入</h2><span class="muted">円</span></div>
+    <table class="mix weeks"><thead><tr><th>日</th><th>売上</th><th>${pm}月の売上</th><th>仕入</th></tr></thead><tbody>
+      ${w.rows.map((x) => `<tr><th>${x.from === x.to ? x.from : `${x.from}〜${x.to}`}日${x.until ? `<small class="muted">${x.until}日まで取込</small>` : ''}</th>${sales(x)}${cell(x.prev)}${cell(x.purchases)}</tr>`).join('')}
+      <tr><th>インフォマート<small class="muted">請求後に入ります</small></th>${cell(im.sales || null)}${cell(im.prev || null)}${cell(null)}</tr>
+    </tbody><tfoot><tr><th>${m}月の合計</th>${cell(w.total.sales)}${cell(w.total.prev)}${cell(w.total.purchases)}</tr></tfoot></table></div>`;
 }
 
 function chart(r) {

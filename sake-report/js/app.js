@@ -5,14 +5,14 @@ import * as account from './account.js';
 import { configured, signInWithGoogle, watchAuth, logout } from './firebase.js';
 import { GROUPS, LIQUOR_KINDS, categoryFor, guessProduct, isNonProductName, groupOf, groupOfLine, labelOf } from './master.js';
 import { isTanomuCsv, parseTanomuCsv } from './csv-parser.js';
-import { isTanomuProductCsv, parseTanomuProductCsv, planMasterUpdate } from './product-csv.js';
+import { isTanomuProductCsv, parseTanomuProductCsv, planMasterUpdate, stockOf } from './product-csv.js';
 import { aggregate, breakdown, classifyLine, fiscalYears, fiscalYearOf, officialReport, customerIdOf, invoiceTaxes, reconcile, REPORT_COLUMNS, UNCLASSIFIED } from './aggregate.js';
 import { nameKey, cleanName } from './normalize.js';
 import { $, esc, fmt, yen, readCsvText } from './dom.js';
 import { isInfomartCsv, parseInfomartCsv, isInfomartProductCsv, parseInfomartProductCsv, planInfomartProducts } from './infomart.js';
 import { isTanomuDeliveryCsv, parseTanomuDeliveryCsv } from './deliveries.js';
-import { STYLES } from './style.js';
-import { derived } from './derived.js';
+import { OTHER_STYLE, STYLES } from './style.js';
+import { derived, today } from './derived.js';
 import { renderMonth } from './view-month.js';
 import { renderAnalysis } from './view-analysis.js';
 import { renderPurchases } from './view-purchases.js';
@@ -1033,7 +1033,7 @@ $('#tab-products').addEventListener('click', (e) => {
 const dlg = $('#product-dialog');
 const form = $('#product-form');
 form.group.innerHTML = GROUPS.map((k) => `<option>${k}</option>`).join('');
-form.elements.style.innerHTML = '<option value="">未設定</option>' + STYLES.map((k) => `<option>${k}</option>`).join('');
+form.elements.style.innerHTML = '<option value="">未設定</option>' + STYLES.map((k) => `<option>${k}</option>`).join('') + `<option value="${OTHER_STYLE}">${OTHER_STYLE}（甘口など）</option>`;
 form.kind.innerHTML = LIQUOR_KINDS.map((k) => `<option>${k}</option>`).join('');
 const updateCategory = () => {
   const liquor = form.group.value === '酒類';
@@ -1244,6 +1244,7 @@ $('#product-csv-input').addEventListener('change', async (e) => {
     const items = infomart ? parseInfomartProductCsv(text) : parseTanomuProductCsv(text);
     productPlan = (infomart ? planInfomartProducts : planMasterUpdate)(items, store.getState().products);
     const pl = productPlan;
+    pl.stock = infomart ? [] : stockOf(items);
     box.innerHTML = `
       <div class="csv-plan">
         <p><b>${items.length}商品</b>を読み込みました。</p>
@@ -1253,6 +1254,7 @@ $('#product-csv-input').addEventListener('change', async (e) => {
           }）</li>
           <li>新しく追加：<b>${pl.creates.length}件</b>（うち要確認 ${pl.reviewNew}件）</li>
           <li>変更なし：${pl.unchanged}件</li>
+          ${pl.stock.length ? `<li>今日の在庫として残す：在庫のある商品 ${pl.stock.filter((x) => x.qty > 0).length}件</li>` : ''}
           ${pl.styled ? `<li>ワインのタイプを付ける・変える：${pl.styled}件</li>` : ''}
           ${
             pl.renamed.length
@@ -1272,7 +1274,7 @@ $('#product-csv-input').addEventListener('change', async (e) => {
         </ul>
         <div class="row end">
           <button class="btn" data-plan-cancel>取り消し</button>
-          <button class="btn primary" data-plan-apply ${pl.updates.length + pl.creates.length ? '' : 'disabled'}>反映する</button>
+          <button class="btn primary" data-plan-apply ${pl.updates.length + pl.creates.length + pl.stock.length ? '' : 'disabled'}>反映する</button>
         </div>
       </div>`;
   } catch (err) {
@@ -1289,7 +1291,8 @@ $('#product-csv-preview').addEventListener('click', async (e) => {
     b.disabled = true;
     try {
       const n = await store.applyProductPlan(productPlan, (i, total) => (b.textContent = `反映中 ${i}/${total}`));
-      $('#product-csv-preview').innerHTML = `<p class="muted">${n}件を反映しました。下の「要確認」で、推測した品目を確認してください。</p>`;
+      if (productPlan.stock.length) await store.saveStock(today(), productPlan.stock);
+      $('#product-csv-preview').innerHTML = `<p class="muted">${n}件を反映しました。${productPlan.stock.length ? '在庫は「分析」に出ます。' : ''}${productPlan.reviewNew ? '下の「要確認」で、推測した品目を確認してください。' : ''}</p>`;
       productPlan = null;
     } catch (err) {
       b.disabled = false;

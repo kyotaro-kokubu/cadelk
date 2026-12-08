@@ -379,6 +379,13 @@ ul.bars i b { display: block; height: 100%; background: var(--accent); border-ra
 ul.bars .v { font-variant-numeric: tabular-nums; }
 ul.rank { font-size: 13px; }
 ul.rank b { white-space: nowrap; }
+ul.rank .v { flex-shrink: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.v small, table.mix td small.muted, table.weeks th small.muted { display: block; font-weight: 400; font-size: 12px; }
+@media (max-width: 420px) { table.weeks { font-size: 12.5px; } .weeks th, .weeks td { padding-left: 2px; padding-right: 2px; } table.weeks th small.muted { font-size: 11px; } }
+table.mix tfoot th, table.mix tfoot td { border-top: 2px solid var(--line); font-weight: 600; }
+.pb { display: block; height: 6px; margin-top: 4px; background: var(--stripe); }
+.pb b { display: block; height: 100%; border-radius: 0 3px 3px 0; background: var(--text); }
+.pb.in b { background: var(--accent); }
 .chip.use { flex-shrink: 0; min-height: 32px; padding: 4px 12px; cursor: pointer; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .chip.use.u1 { background: var(--warn-bg); color: var(--warn); }
 .chip.use.u2 { background: var(--line); color: var(--text); }
@@ -392,4 +399,5 @@ ul.rank b { white-space: nowrap; }
 @media (min-width: 720px) {
   .two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .kpis.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

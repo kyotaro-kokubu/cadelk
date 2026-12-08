@@ -17,16 +17,42 @@ export const NO_TYPE = 'タイプ未設定';
 export const NOT_WINE = 'ワイン以外';
 export const ALL_TYPES = [...TYPES, NO_TYPE, NOT_WINE];
 
+// ワインのタイプに入れないもの（甘口のデザートワインなど。タノムでは「リキュール・その他」）
+export const OTHER_STYLE = 'その他';
+
 export function typeOfStyle(style) {
   if (!style) return null;
+  if (style === OTHER_STYLE) return NOT_WINE;
   if (style === '赤微泡') return RED_FRIZZANTE;
   if (TYPES.includes(style)) return style;
   return STYLES.includes(style) ? '泡' : null;
 }
 
 export function styleFromCategories(cats) {
-  const names = new Set((cats || []).map((c) => TANOMU_CATEGORIES[Number(c)]));
+  // 番号のほかに「白3500」「赤高」のような価格帯付きの名前だけの商品がある
+  const names = new Set((cats || []).map((c) => TANOMU_CATEGORIES[Number(c)] || String(c).replace(/(2000|3500|5000|高)$/, '')));
   return STYLES.find((s) => names.has(s)) || null;
+}
+
+// タイプのない商品（急ぎで登録されてカテゴリが空のもの）は、商品名からわかる範囲で推測する。赤と白の両方に当たるものは推測しない
+const SPARKLING = 'シードル|シードラ|スプマンテ|プロセッコ|クレマン・?ド|カヴァ(?![ァ-ヶー・])|フランチャコルタ|ブリュット|ブルット|シャンパーニュ|スパークリング|フリッツァンテ|ペット[・ ]?ナット|メトド・?クラシコ|アルタ・?ランガ|パドゼ|ブラン・?ド・?ブラン';
+const ROSE = 'ロゼ|ロザート|ロサー?ド|チェラスオーロ|キアレット|クラレテ';
+const GUESS = [
+  [OTHER_STYLE, /ヴィン・?サント|パッシート/],
+  ['ロゼ泡', new RegExp(`(${ROSE}).*(${SPARKLING})|(${SPARKLING}).*(${ROSE})`)],
+  ['その他の泡', new RegExp(SPARKLING)],
+  ['オレンジ', /オレンジ/],
+  ['ロゼ', new RegExp(ROSE)],
+];
+const RED = /ロッソ|ルージュ|ティント|ネグレ|赤|キャンティ|キアンティ|バローロ|バルバレスコ|ブルネッロ|アマローネ|ヴァルポリチェッラ|サンジョヴェーゼ|モンテプルチ|ネロ・?ダ・?ー?ヴォラ|プリミティー[ヴボ]|ネグロ・?アマーロ|アリアニコ|バルベーラ|ドルチェット|ネッビオーロ|カベルネ|メルロ|シラー|ピノ・?ノワール|ピノ・?ネロ|テンプラニーリョ|マルベック|シャンベルタン|ボージョレ|フルーリー|ブルイィ|サン・?テステフ|サン・?ジュリアン|ポイヤック|ポムロール|メドック|カンノナウ/;
+const WHITE = /ビアンコ|(?<!ヴィ)ブラン(?!・?ド|ス)|ブランコ|白|シャルドネ|ソーヴィニ[ヨョ]ン(?!・?グリ)|リースリング|ピノ・?グリ|ソアー?ヴェ|ガヴィ|アルネイス|ヴェルメンティーノ|ヴェルディッキオ|ファランギーナ|フィアーノ|トレッビアーノ|ペコリーノ|パッセリーナ|グリッロ|アルバリーニョ|ゴデージョ|[ベヴ]ェ?ルデホ|シャブリ|ミュスカデ|ヴィオニエ|ジビッボ|コルテーゼ|ティモラッソ|ピガート|サンセール|プイィ/;
+export function guessStyle(name) {
+  const n = String(name || '').normalize('NFKC');
+  const hit = GUESS.find(([, re]) => re.test(n));
+  if (hit) return hit[0];
+  // 「カベルネ・ソーヴィニヨン」は赤
+  const [red, white] = [RED.test(n), WHITE.test(n.replace(/カベルネ・?\s*ソーヴィニ[ヨョ]ン/g, ''))];
+  return red === white ? null : red ? '赤' : '白';
 }
 
 // インフォマートの「食品小分類名」

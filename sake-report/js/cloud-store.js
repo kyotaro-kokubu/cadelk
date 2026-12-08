@@ -5,6 +5,9 @@ import {
   collection,
   onSnapshot,
   getDocsFromServer,
+  query,
+  orderBy,
+  limit,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -20,7 +23,7 @@ export const SEED_VERSION = 1;
 let storeId = null;
 let user = null;
 let unsub = [];
-const cache = { products: [], invoices: {}, lines: [], customers: {}, deliveries: [], purchases: [], store: null, ready: { products: false, invoices: false } };
+const cache = { products: [], invoices: {}, lines: [], customers: {}, deliveries: [], purchases: [], stock: null, store: null, ready: { products: false, invoices: false } };
 let keyIndex = new Map();
 let codeIndex = new Map();
 let looseIndex = new Map();
@@ -66,6 +69,11 @@ export function start(sid, currentUser, onChange) {
       cache.purchases = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
       notify('purchases');
     }, console.warn),
+    // タノムの商品CSVの在庫（取り込んだ日ごとに1件。画面には最新だけを使う）
+    onSnapshot(query(collection(db, 'stores', sid, 'stocks'), orderBy('date', 'desc'), limit(1)), (snap) => {
+      cache.stock = snap.docs[0]?.data() || null;
+      notify('stock');
+    }, console.warn),
   );
 }
 
@@ -78,6 +86,7 @@ export function stop() {
   cache.customers = {};
   cache.deliveries = [];
   cache.purchases = [];
+  cache.stock = null;
   cache.store = null;
   cache.ready = { products: false, invoices: false };
   rebuildIndex();
@@ -190,6 +199,10 @@ export function saveInvoice(inv) {
 }
 
 export const deleteInvoice = (no) => deleteDoc(doc(db, 'stores', storeId, 'invoices', no));
+
+// ---- 在庫（同じ日に取り込み直したら置き換える） ----
+export const saveStock = (date, items) =>
+  setDoc(doc(db, 'stores', storeId, 'stocks', date.replace(/\//g, '-')), { date, items, updatedAt: new Date().toISOString(), updatedBy: user.uid });
 
 // ---- 納品書（速報）・仕入 ----
 async function saveAll(name, docs, onProgress) {

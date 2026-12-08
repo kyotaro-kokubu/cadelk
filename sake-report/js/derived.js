@@ -23,6 +23,6 @@ export function derived() {
   ];
   const purchases = effectivePurchases(s.purchases);
   const waiting = s.purchases.filter((p) => p.status !== '確定').sort((a, b) => a.date.localeCompare(b.date));
-  memo = { deps, value: { match, sales, purchases, waiting } };
+  memo = { deps, value: { match, sales, sold: [...s.lines, ...match.provisional], purchases, waiting } };
   return memo.value;
 }
