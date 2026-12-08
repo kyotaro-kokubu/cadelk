@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#7a1f3d" />
+    <meta name="theme-color" content="#f6f3f1" />
+    <meta name="color-scheme" content="light" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="販売数量" />
     <link rel="manifest" href="manifest.webmanifest" />
@@ -15,7 +16,10 @@
   </head>
   <body class="state-loading">
     <header class="top">
-      <h1>販売数量集計 <small id="store-name">Ca' del K</small></h1>
+      <div>
+        <div class="store" id="store-name">Ca' del K</div>
+        <h1 id="page-title">販売数量集計</h1>
+      </div>
       <span id="sync-status" class="sync" hidden></span>
     </header>
 
@@ -70,28 +74,15 @@
 
     <!-- アプリ本体 -->
     <main id="screen-app" class="screen">
-      <!-- 取込 -->
-      <section id="tab-import" class="tab active">
-        <div class="card">
-          <h2>請求書を取り込む</h2>
-          <p class="muted">タノムの請求書PDF（「請求内容の詳細」→ダウンロード）か、請求CSV（期間を指定して一括ダウンロード）を選んでください。複数まとめて選べます。同じ請求番号は二重に取り込まれません。</p>
-          <label class="btn primary file">
-            PDF・CSVを選ぶ
-            <input id="pdf-input" type="file" accept="application/pdf,.pdf,text/csv,.csv" multiple hidden />
-          </label>
-        </div>
-        <div id="import-results"></div>
-        <div class="card">
-          <h2>取込済みの請求書 <small>請求日別</small></h2>
-          <p class="muted">請求日の月ごとに表示しています（金額は税込の請求額）。数量の集計は「集計」タブで、取引日の月ごとに行います。</p>
-          <div id="invoice-list"></div>
-        </div>
+      <!-- 今月（売上の速報・仕入の取込ができたら、進み具合を出す） -->
+      <section id="tab-month" class="tab">
+        <div id="month"></div>
       </section>
 
-      <!-- 集計 -->
-      <section id="tab-report" class="tab">
+      <!-- 分析 -->
+      <section id="tab-analysis" class="tab">
         <div class="card fy-card">
-          <label class="ctl"><span class="ctl-label">年度</span><select id="fy-select"></select></label>
+          <label class="ctl"><span class="ctl-label">年度</span><select class="fy-select"></select></label>
         </div>
         <div class="card controls">
           <h2>月別の集計</h2>
@@ -133,89 +124,121 @@
         <div class="card row">
           <button class="btn" id="csv-btn">Excel用CSVを保存</button>
         </div>
-        <details class="card official-card" id="official-card">
-          <summary><span class="official-title">税務署の報告書</span> <span id="official-summary" class="muted"></span></summary>
-          <div id="official"></div>
-        </details>
       </section>
 
-      <!-- 商品 -->
-      <section id="tab-products" class="tab">
-        <div id="unregistered"></div>
-        <div class="card">
-          <h2>商品マスタ <small id="product-count"></small></h2>
-          <p class="muted">タノムの商品一覧（2026年11月8日時点）を元にしています。区分が違う商品は「編集」で直してください。変更は店舗のメンバー全員に反映されます。</p>
-          <div class="row">
-            <input id="product-search" type="search" placeholder="商品名・コードで絞り込み" />
-            <button class="btn small primary" id="add-product">＋ 追加</button>
-          </div>
-          <div class="row filters">
-            <div class="seg" id="product-filter">
-              <button data-v="all" class="on">すべて</button>
-              <button data-v="review">要確認 <span id="review-count" class="count"></span></button>
-            </div>
-            <select id="product-kind" aria-label="品目で絞り込み"></select>
-          </div>
-          <div id="product-list"></div>
+      <!-- 酒税 -->
+      <section id="tab-tax" class="tab">
+        <div class="card fy-card">
+          <label class="ctl"><span class="ctl-label">年度</span><select class="fy-select"></select></label>
         </div>
+        <div id="official"></div>
       </section>
 
-      <!-- 設定 -->
-      <section id="tab-settings" class="tab">
+      <!-- 取込 -->
+      <section id="tab-import" class="tab">
         <div class="card">
-          <h2>使い方</h2>
-          <p class="muted">各画面の機能と、アプリが裏で行っている処理を説明した取扱説明書です。</p>
-          <a class="btn" href="manual/" target="_blank" rel="noopener">取扱説明書を開く</a>
-        </div>
-        <div class="card">
-          <h2>アカウント</h2>
-          <p id="account-info"></p>
-          <button class="btn" data-logout>ログアウト</button>
-        </div>
-        <div class="card" id="members-card">
-          <h2>メンバー</h2>
-          <ul class="simple" id="member-list"></ul>
-          <div id="invite-area"></div>
-        </div>
-        <div class="card" id="customers-card">
-          <h2>取引先の区分</h2>
-          <p class="muted">「報告書」の表で、どの欄に数えるかを決めます。飲食店（酒場・料理店など）への販売は「小売」です。他の酒販店への販売は「対小売業者」、卸売業者・酒類製造者への販売は「対卸売業者」にしてください。</p>
-          <div id="customer-list"></div>
-        </div>
-        <div class="card" id="product-csv-card">
-          <h2>商品マスタをタノムの商品CSVで更新</h2>
-          <p class="muted">タノム管理画面からダウンロードした商品CSVを選ぶと、変更内容を確認してから反映できます。取り込むのは商品名・コード・規格（容量）・入数・注文単位・税区分・単価です（在庫数・上代・バーコードは取り込みません）。手で直した品目・容量・入数は上書きしません。タノムで商品名が変わった商品（賞味期限の日付の有無など）は、新しい商品にせず今の商品につなぎます。</p>
-          <label class="btn file">
-            商品CSVを選ぶ
-            <input id="product-csv-input" type="file" accept="text/csv,.csv" hidden />
+          <h2>請求書を取り込む</h2>
+          <p class="muted">タノムの請求書PDF（「請求内容の詳細」→ダウンロード）か、請求CSV（期間を指定して一括ダウンロード）を選んでください。複数まとめて選べます。同じ請求番号は二重に取り込まれません。</p>
+          <label class="btn primary file">
+            PDF・CSVを選ぶ
+            <input id="pdf-input" type="file" accept="application/pdf,.pdf,text/csv,.csv" multiple hidden />
           </label>
-          <div id="product-csv-preview"></div>
         </div>
-        <div class="card" id="migrate-card" hidden>
-          <h2>この端末のデータを移す</h2>
-          <p class="muted">ログイン機能を入れる前にこの端末で取り込んだ請求書が <b id="local-count"></b> 件あります。店舗のデータに移しますか？</p>
-          <button class="btn primary" id="migrate-btn">店舗のデータに移す</button>
-          <p class="muted" id="migrate-progress"></p>
-        </div>
+        <div id="import-results"></div>
         <div class="card">
-          <h2>バックアップ</h2>
-          <p class="muted">店舗の全データ（商品マスタ・請求書）をファイルに保存します。データ自体はクラウドに保存されているので、通常は不要です。</p>
-          <div class="row">
-            <button class="btn" id="backup-btn">バックアップを保存</button>
-            <label class="btn file">
-              バックアップから取り込む
-              <input id="restore-input" type="file" accept="application/json,.json" hidden />
-            </label>
-          </div>
+          <h2>取込済みの請求書 <small>請求日別</small></h2>
+          <p class="muted">請求日の月ごとに表示しています（金額は税込の請求額）。「分析」と「酒税」の数量は、取引日の月ごとに数えます。</p>
+          <div id="import-reconcile"></div>
+          <div id="invoice-list"></div>
         </div>
+      </section>
+
+      <!-- 管理 -->
+      <section id="tab-admin" class="tab">
+        <div class="seg wide-seg" id="admin-seg">
+          <button data-v="products">商品<span class="badge unreg-badge" hidden></span></button>
+          <button data-v="customers">取引先</button>
+          <button data-v="settings">設定</button>
+        </div>
+        <section id="tab-products" class="sub">
+          <div id="unregistered"></div>
+          <details class="card" id="product-csv-card">
+            <summary>商品マスタをタノムの商品CSVで更新</summary>
+            <p class="muted">タノム管理画面からダウンロードした商品CSVを選ぶと、変更内容を確認してから反映できます。取り込むのは商品名・コード・規格（容量）・入数・注文単位・税区分・単価です（在庫数・上代・バーコードは取り込みません）。手で直した品目・容量・入数は上書きしません。タノムで商品名が変わった商品（賞味期限の日付の有無など）は、新しい商品にせず今の商品につなぎます。</p>
+            <label class="btn file">
+              商品CSVを選ぶ
+              <input id="product-csv-input" type="file" accept="text/csv,.csv" hidden />
+            </label>
+            <div id="product-csv-preview"></div>
+          </details>
+          <div class="card">
+            <h2>商品マスタ <small id="product-count"></small></h2>
+            <p class="muted">タノムの商品一覧（2026年11月8日時点）を元にしています。区分が違う商品は「編集」で直してください。変更は店舗のメンバー全員に反映されます。</p>
+            <div class="row">
+              <input id="product-search" type="search" placeholder="商品名・コードで絞り込み" />
+              <button class="btn small primary" id="add-product">＋ 追加</button>
+            </div>
+            <div class="row filters">
+              <div class="seg" id="product-filter">
+                <button data-v="all" class="on">すべて</button>
+                <button data-v="review">要確認 <span id="review-count" class="count"></span></button>
+              </div>
+              <select id="product-kind" aria-label="品目で絞り込み"></select>
+            </div>
+            <div id="product-list"></div>
+          </div>
+        </section>
+        <section id="tab-customers" class="sub">
+          <div class="card" id="customers-card">
+            <h2>取引先の区分</h2>
+            <p class="muted">「酒税」の報告書の表で、どの欄に数えるかを決めます。飲食店（酒場・料理店など）への販売は「小売」です。他の酒販店への販売は「対小売業者」、卸売業者・酒類製造者への販売は「対卸売業者」にしてください。</p>
+            <div id="customer-list"></div>
+          </div>
+        </section>
+        <section id="tab-settings" class="sub">
+          <div class="card">
+            <h2>使い方</h2>
+            <p class="muted">各画面の機能と、アプリが裏で行っている処理を説明した取扱説明書です。</p>
+            <a class="btn" href="manual/" target="_blank" rel="noopener">取扱説明書を開く</a>
+          </div>
+          <div class="card">
+            <h2>アカウント</h2>
+            <p id="account-info"></p>
+            <button class="btn" data-logout>ログアウト</button>
+          </div>
+          <div class="card" id="members-card">
+            <h2>メンバー</h2>
+            <ul class="simple" id="member-list"></ul>
+            <div id="invite-area"></div>
+          </div>
+          <div class="card" id="migrate-card" hidden>
+            <h2>この端末のデータを移す</h2>
+            <p class="muted">ログイン機能を入れる前にこの端末で取り込んだ請求書が <b id="local-count"></b> 件あります。店舗のデータに移しますか？</p>
+            <button class="btn primary" id="migrate-btn">店舗のデータに移す</button>
+            <p class="muted" id="migrate-progress"></p>
+          </div>
+          <div class="card">
+            <h2>バックアップ</h2>
+            <p class="muted">店舗の全データ（商品マスタ・請求書）をファイルに保存します。データ自体はクラウドに保存されているので、通常は不要です。</p>
+            <div class="row">
+              <button class="btn" id="backup-btn">バックアップを保存</button>
+              <label class="btn file">
+                バックアップから取り込む
+                <input id="restore-input" type="file" accept="application/json,.json" hidden />
+              </label>
+            </div>
+          </div>
+        </section>
       </section>
     </main>
 
-    <nav class="tabs" id="tabs">
-      <button data-tab="import" class="on">取込</button>
-      <button data-tab="report">集計</button>
-      <button data-tab="products">商品<span id="unreg-badge" class="badge" hidden></span></button>
-      <button data-tab="settings">設定</button>
+    <nav class="tabs" id="tabs" aria-label="メニュー">
+      <div class="brand">Ca' del K<small>販売数量集計</small></div>
+      <button data-tab="month"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>今月</span></button>
+      <button data-tab="analysis"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>分析</span></button>
+      <button data-tab="tax"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h8M9 17h8"/></svg><span>酒税</span></button>
+      <button data-tab="import"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v5h16v-5"/></svg><span>取込</span></button>
+      <button data-tab="admin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="18" r="2"/></svg><span>管理</span><span class="badge unreg-badge" hidden></span></button>
     </nav>
 
     <dialog id="product-dialog">

@@ -27,6 +27,7 @@ function fail(e) {
 // ---------- 画面切り替え ----------
 function showScreen(name) {
   document.body.className = `state-${name}`;
+  if (name !== 'app') $('#page-title').textContent = '販売数量集計';
 }
 
 // ---------- 起動・ログイン ----------
@@ -105,7 +106,7 @@ async function enterStore(storeId, member) {
   store.start(storeId, session.user, scheduleRender);
   session.stopMembers = account.watchMembers(storeId, renderMembers);
   showScreen('app');
-  showTab('import');
+  showTab('import'); // 「今月」の中身ができたら 'month' に変える
   // オーナーは初回に商品マスタの初期データを入れる（途中で止まった場合も再開）
   if (member.role === 'owner') maybeSeed();
 }
@@ -151,15 +152,44 @@ addEventListener('online', updateSyncStatus);
 addEventListener('offline', updateSyncStatus);
 
 // ---------- タブ ----------
+const TAB_TITLES = { month: '今月', analysis: '分析', tax: '酒税', import: '取込', admin: '管理' };
 document.querySelectorAll('nav.tabs button').forEach((b) =>
   b.addEventListener('click', () => showTab(b.dataset.tab)),
 );
-function showTab(name) {
-  document.querySelectorAll('nav.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+function showTab(name, sub) {
+  document.querySelectorAll('nav.tabs button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.tab === name);
+    if (b.dataset.tab === name) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${name}`));
+  $('#page-title').textContent = TAB_TITLES[name];
+  if (sub) showAdmin(sub);
   render();
   window.scrollTo(0, 0);
 }
+// 管理の中の切り替え（商品／取引先／設定）
+function showAdmin(name) {
+  $('#admin-seg').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === name));
+  document.querySelectorAll('.sub').forEach((s) => s.classList.toggle('active', s.id === `tab-${name}`));
+}
+showAdmin('products');
+$('#admin-seg').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  showAdmin(b.dataset.v);
+  render();
+});
+// 画面内の「〇〇へ」リンク。data-goto="タブ" または "admin:商品などの切り替え"
+$('#screen-app').addEventListener('click', (e) => {
+  const to = e.target.closest('[data-goto]')?.dataset.goto;
+  if (!to) return;
+  const [tab, sub] = to.split(':');
+  if (sub === 'review') {
+    setProductFilter('review');
+    showTab(tab, 'products');
+  } else showTab(tab, sub);
+});
 
 let renderQueued = false;
 function scheduleRender() {
@@ -184,7 +214,7 @@ $('#pdf-input').addEventListener('change', async (e) => {
     try {
       if (/\.csv$/i.test(f.name) || f.type === 'text/csv') {
         const text = await f.text();
-        if (isTanomuProductCsv(text)) throw new Error('これは商品CSVです。「設定」タブの「商品マスタをタノムの商品CSVで更新」から取り込んでください');
+        if (isTanomuProductCsv(text)) throw new Error('これは商品CSVです。「管理」の「商品」にある「商品マスタをタノムの商品CSVで更新」から取り込んでください');
         if (!isTanomuCsv(text)) throw new Error('タノムの請求CSVとして読み取れませんでした');
         parseTanomuCsv(text).forEach((inv) => add({ ...inv, fileName: f.name }));
       } else {
@@ -221,7 +251,7 @@ function unregisteredOf(lines) {
 
 // 未登録の商品を、規格（容量）と商品名からの推測でまとめて登録する
 async function bulkRegister(groups, btn) {
-  if (!confirm(`未登録の商品${groups.length}件を、規格（容量）と商品名から推測した区分でまとめて登録します。後から「商品」タブで直せます。よろしいですか？`))
+  if (!confirm(`未登録の商品${groups.length}件を、規格（容量）と商品名から推測した区分でまとめて登録します。後から「管理」の「商品」で直せます。よろしいですか？`))
     return;
   btn.disabled = true;
   for (const [i, g] of groups.entries()) {
@@ -358,6 +388,11 @@ $('#import-results').addEventListener('click', async (e) => {
 const openMonths = new Set();
 const openInvoices = new Set();
 function renderInvoiceList() {
+  // 取り込んだ全期間の照合結果
+  const { invoices, lines } = store.getState();
+  const years = new Set(fiscalYears(lines, 'invoice', invoices));
+  for (const i of Object.values(invoices)) if (i.invoiceDate) years.add(fiscalYearOf(i.invoiceDate));
+  $('#import-reconcile').innerHTML = reconcileNote([...years].sort((a, b) => a - b));
   const invs = Object.values(store.getState().invoices).sort(
     (a, b) => (b.invoiceDate || '').localeCompare(a.invoiceDate || '') || b.invoiceNo.localeCompare(a.invoiceNo),
   );
@@ -468,7 +503,31 @@ $('#invoice-list').addEventListener('click', (e) => {
   }
 });
 
-// ---------- 集計 ----------
+// ---------- 今月 ----------
+// 売上の速報（納品書CSV）と仕入の取込ができるまでは、確認待ちだけを出す
+function renderMonth() {
+  const s = store.getState();
+  const unreg = s.ready.products ? unregisteredGroups().length : 0;
+  const review = s.products.filter((p) => p.needsReview).length;
+  const item = (label, count, goto) =>
+    `<li><span>${label}</span>${
+      count ? `<button class="link todo" data-goto="${goto}">${fmt(count)}件 ›</button>` : '<span class="ok-text">0件</span>'
+    }</li>`;
+  $('#month').innerHTML = `
+    <div class="card">
+      <h2>売上と仕入の進み具合</h2>
+      <p class="muted">準備中です。納品書の取込ができるようになると、今月の売上と仕入の累計をここに表示します。</p>
+    </div>
+    <div class="card">
+      <h2>確認待ち</h2>
+      <ul class="checks">
+        ${item('未登録の商品', unreg, 'admin:products')}
+        ${item('区分が要確認の商品', review, 'admin:review')}
+      </ul>
+    </div>`;
+}
+
+// ---------- 分析（月別の集計） ----------
 $('#metric-seg').addEventListener('click', (e) => setSeg(e, 'metric'));
 $('#mode-seg').addEventListener('click', (e) => setSeg(e, 'mode'));
 $('#tax-seg').addEventListener('click', (e) => setSeg(e, 'tax'));
@@ -496,11 +555,14 @@ function setSeg(e, key) {
   b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
   renderReport();
 }
-$('#fy-select').addEventListener('change', (e) => {
-  ui.fy = Number(e.target.value);
-  ui.drill = null;
-  renderReport();
-});
+// 年度の選択は「分析」と「酒税」で共通
+document.querySelectorAll('.fy-select').forEach((s) =>
+  s.addEventListener('change', (e) => {
+    ui.fy = Number(e.target.value);
+    ui.drill = null;
+    render();
+  }),
+);
 
 function currentFy() {
   const now = new Date();
@@ -510,15 +572,21 @@ function currentFy() {
 const reportOpts = () => ({ mode: ui.mode, tax: ui.tax, basis: ui.basis, invoices: store.getState().invoices });
 const rowHead = () => ({ kind: '品目', group: '種類' })[ui.mode] || '区分';
 
-function renderReport() {
+function renderFySelect() {
   const lines = store.getState().lines;
   const years = [...new Set([currentFy(), ...fiscalYears(lines, ui.basis, store.getState().invoices), ...fiscalYears(lines)])].sort(
     (a, b) => b - a,
   );
   if (ui.fy == null) ui.fy = years[0];
-  $('#fy-select').innerHTML = years
+  const html = years
     .map((y) => `<option value="${y}" ${y === ui.fy ? 'selected' : ''}>${y}年度（${y}/4〜${y + 1}/3）</option>`)
     .join('');
+  document.querySelectorAll('.fy-select').forEach((s) => (s.innerHTML = html));
+}
+
+function renderReport() {
+  const lines = store.getState().lines;
+  renderFySelect();
 
   for (const [id, key] of [['#tax-seg', 'tax'], ['#basis-seg', 'basis'], ['#metric-seg', 'metric'], ['#mode-seg', 'mode']])
     $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === ui[key]));
@@ -527,7 +595,6 @@ function renderReport() {
   $('#tax-seg').classList.toggle('disabled', taxOff);
   $('#tax-seg').querySelectorAll('button').forEach((x) => (x.disabled = taxOff));
   $('#ctl-why').textContent = taxOff ? '税は「売上」のときだけ選べます' : '';
-  renderOfficial(lines);
   const agg = aggregate(lines, ui.fy, reportOpts());
   const digits = ui.metric === 'liters' ? 2 : 0;
   const val = (t) => fmt(t[ui.metric], digits);
@@ -545,7 +612,7 @@ function renderReport() {
     return `<td class="${cls}"><button class="cell" data-drill-row="${esc(row || '')}" data-drill-month="${esc(month || '')}">${v}</button></td>`;
   };
   $('#report').innerHTML = `
-    ${reconcileNote()}
+    ${reconcileNote([ui.fy])}
     <div class="table-wrap">
       <table class="report">
         <thead><tr><th class="sticky">${rowHead()}</th>${agg.months
@@ -574,7 +641,7 @@ function renderReport() {
     </div>
     <p class="muted small-note">${ui.basis === 'invoice' ? '月は請求日で分けています。' : '月は取引日（納品日）で分けています。'}数字や見出しをタップすると内訳を確認できます。売上は明細金額の合計で、「税込」は請求書と同じく請求書ごと・税率ごとに切り捨てた消費税を明細に配って計算します。${
       ui.mode === 'group'
-        ? '「種類」の表はすべての明細（送料を含む）を集計するので、請求日・税込で見ると取込タブの請求額と1円単位で一致します。'
+        ? '「種類」の表はすべての明細（送料を含む）を集計するので、請求日・税込で見ると「取込」の請求額と1円単位で一致します。'
         : '食品・その他の商品・送料は、この表には入りません（「種類」の表で見られます）。'
     }${
       agg.rows.some((r) => r.name === UNCLASSIFIED && r.total.count)
@@ -595,15 +662,20 @@ function renderReport() {
 }
 
 // 照合：請求書の請求額と、明細から計算した税込の合計が全月で一致しているか（ずれていれば月と差額を出す）
-function reconcileNote() {
+function reconcileNote(years) {
   const { invoices, lines } = store.getState();
-  const r = reconcile(lines, ui.fy, invoices);
+  const r = { invoiceCount: 0, diffs: [] };
+  for (const y of years) {
+    const x = reconcile(lines, y, invoices);
+    r.invoiceCount += x.invoiceCount;
+    r.diffs.push(...x.diffs);
+  }
   if (!r.invoiceCount) return '';
   if (!r.diffs.length)
     return `<p class="reconcile ok">✓ 請求書${fmt(r.invoiceCount)}件の請求額と、明細の合計（税込）が全ての月で一致しています</p>`;
   return `<p class="reconcile ng">⚠ 請求額と明細の合計（税込）が合わない月があります：${r.diffs
     .map((d) => `${esc(d.month)}（差 ${d.lines - d.invoices > 0 ? '+' : ''}${fmt(d.lines - d.invoices)}円）`)
-    .join('、')}。取込タブでその月の請求書を確認してください。</p>`;
+    .join('、')}。「取込」でその月の請求書を確認してください。</p>`;
 }
 
 // ---------- 内訳 ----------
@@ -702,26 +774,36 @@ $('#csv-btn').addEventListener('click', () => {
   download(`販売数量_${ui.fy}年度_${modeLabel}_${label}${ui.basis === 'invoice' ? '_請求日' : ''}.csv`, csv, 'text/csv');
 });
 
-// ---------- 報告書の形（酒類の販売数量等報告書） ----------
+// ---------- 酒税（酒類の販売数量等報告書の形） ----------
 function renderOfficial(lines) {
   const s = store.getState();
   const rep = officialReport(lines, ui.fy, s.invoices, customerTypes());
   const nonRetail = Object.values(customerTypes()).filter((t) => t !== '小売').length;
   const n = (v) => (v ? v.toLocaleString('ja-JP') : '');
-  const sum = REPORT_COLUMNS.reduce((t, c) => t + rep.total[c], 0);
-  $('#official-summary').innerHTML = `${ui.fy}年度 合計 ${sum.toLocaleString('ja-JP')}L${
-    rep.pending.unregistered ? ` <span class="warn-text">未登録${rep.pending.unregistered}件</span>` : ''
-  }`;
+  // この年度に売れたお酒のうち、容量がない商品・要確認の商品
+  const sold = new Set(
+    lines.filter((l) => fiscalYearOf(l.date) === ui.fy).map((l) => store.findProduct(l)).filter((p) => p && groupOf(p) === '酒類'),
+  );
+  const noVolume = [...sold].filter((p) => !Number(p.volumeMl)).length;
+  const review = [...sold].filter((p) => p.needsReview).length;
+  const check = (label, count, unit, goto) =>
+    `<li><span>${label}</span>${
+      count ? `<button class="link todo" data-goto="${goto}">${fmt(count)}${unit} ›</button>` : `<span class="ok-text">0${unit}</span>`
+    }</li>`;
   $('#official').innerHTML = `
-    <div>
-      <h3>酒類の販売数量等報告書 <small>${ui.fy}年4月1日〜${ui.fy + 1}年3月31日</small></h3>
-      <p class="muted">国税庁の様式と同じ品目・欄で、販売数量をリットルで出します（1リットル未満は四捨五入）。月は取引日で数えます。飲食店への販売は「小売」に入ります。他の酒販店への販売は、設定タブの「取引先の区分」で「対小売業者」などにしてください（今は${nonRetail ? `${nonRetail}件を小売以外に設定` : 'すべて小売'}）。</p>
-      ${
-        rep.pending.unregistered
-          ? `<p class="warn-text">未登録の商品の明細が${rep.pending.unregistered}件あり、この表に入っていません。商品タブで登録してください。</p>`
-          : ''
-      }
+    <div class="card">
+      <h2>この年度のチェック</h2>
+      <ul class="checks">
+        ${check('未登録の商品の明細（表に入っていません）', rep.pending.unregistered, '件', 'admin:products')}
+        ${check('容量が未設定のお酒', noVolume, '商品', 'admin:products')}
+        ${check('区分が要確認のお酒', review, '商品', 'admin:review')}
+        <li><span>取引先の区分</span><button class="link" data-goto="admin:customers">${
+          nonRetail ? `${nonRetail}件が小売以外` : 'すべて小売'
+        } ›</button></li>
+        <li><span>3月末在庫</span><span class="muted">在庫管理ができるまで空欄</span></li>
+      </ul>
     </div>
+    <h3>酒類の販売数量等報告書 <small>${ui.fy}年4月1日〜${ui.fy + 1}年3月31日</small></h3>
     <div class="table-wrap">
       <table class="report official">
         <thead>
@@ -741,14 +823,12 @@ function renderOfficial(lines) {
         )}<td class="muted">—</td></tr></tfoot>
       </table>
     </div>
-    <p class="muted small-note">3月末在庫数量は、在庫管理ができたら入るようになります。品目ごとの内訳は、上の月別の集計で「酒類品目」「リットル」「取引日」を選ぶと確認できます（こちらは小数第2位まで）。</p>
+    <p class="muted small-note">国税庁の様式と同じ品目・欄で、販売数量をリットルで出します（1リットル未満は四捨五入）。月は取引日で数えます。飲食店への販売は「小売」に入ります。他の酒販店への販売は、「管理」の「取引先」で「対小売業者」などにしてください。品目ごとの内訳は、「分析」で「酒類品目」「リットル」「取引日」を選ぶと確認できます（こちらは小数第2位まで）。</p>
     <div class="row"><button class="btn" id="official-csv">報告書の形でCSVを保存</button></div>`;
 }
 $('#official').addEventListener('click', (e) => {
   if (e.target.closest('#official-csv')) downloadOfficial();
 });
-$('#official-card').open = loadPref('officialOpen', '0') === '1';
-$('#official-card').addEventListener('toggle', (e) => savePref('officialOpen', e.target.open ? '1' : '0'));
 
 function downloadOfficial() {
   const s = store.getState();
@@ -768,9 +848,10 @@ const unregisteredGroups = () => unregisteredOf(store.getState().lines);
 
 function renderProducts() {
   const groups = store.getState().ready.products ? unregisteredGroups() : [];
-  const badge = $('#unreg-badge');
-  badge.hidden = !groups.length;
-  badge.textContent = groups.length;
+  document.querySelectorAll('.unreg-badge').forEach((badge) => {
+    badge.hidden = !groups.length;
+    badge.textContent = groups.length;
+  });
 
   $('#unregistered').innerHTML = groups.length
     ? `<div class="card attention">
@@ -845,11 +926,14 @@ $('#product-kind').addEventListener('change', (e) => {
 $('#product-filter').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  productView.filter = b.dataset.v;
-  productView.page = 0;
-  b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  setProductFilter(b.dataset.v);
   renderProducts();
 });
+function setProductFilter(v) {
+  productView.filter = v;
+  productView.page = 0;
+  $('#product-filter').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === v));
+}
 $('#product-list').addEventListener('click', (e) => {
   const dir = e.target.closest('[data-page]')?.dataset.page;
   if (!dir) return;
@@ -1076,7 +1160,7 @@ $('#product-csv-input').addEventListener('change', async (e) => {
   if (!f) return;
   try {
     const text = await f.text();
-    if (!isTanomuProductCsv(text)) throw new Error('タノムの商品CSVとして読み取れませんでした（請求CSVは「取込」タブへ）');
+    if (!isTanomuProductCsv(text)) throw new Error('タノムの商品CSVとして読み取れませんでした（請求CSVは「取込」へ）');
     const items = parseTanomuProductCsv(text);
     productPlan = planMasterUpdate(items, store.getState().products);
     const pl = productPlan;
@@ -1124,7 +1208,7 @@ $('#product-csv-preview').addEventListener('click', async (e) => {
     b.disabled = true;
     try {
       const n = await store.applyProductPlan(productPlan, (i, total) => (b.textContent = `反映中 ${i}/${total}`));
-      $('#product-csv-preview').innerHTML = `<p class="muted">${n}件を反映しました。「商品」タブの「要確認」で、推測した品目を確認してください。</p>`;
+      $('#product-csv-preview').innerHTML = `<p class="muted">${n}件を反映しました。下の「要確認」で、推測した品目を確認してください。</p>`;
       productPlan = null;
     } catch (err) {
       b.disabled = false;
@@ -1186,9 +1270,14 @@ function render() {
   const active = document.querySelector('.tab.active')?.id;
   renderPending();
   renderInvoiceList();
-  if (active === 'tab-report') renderReport();
+  if (active === 'tab-month') renderMonth();
+  if (active === 'tab-analysis') renderReport();
+  if (active === 'tab-tax') {
+    renderFySelect();
+    renderOfficial(store.getState().lines);
+  }
   renderProducts();
-  if (active === 'tab-settings') {
+  if (active === 'tab-admin') {
     renderSettings();
     if (!renderInvites.done) {
       renderInvites.done = true;

@@ -2,36 +2,19 @@
   --bg: #f6f3f1;
   --card: #ffffff;
   --text: #2a2225;
-  --muted: #7c7074;
+  --muted: #6f6468;
   --line: #e6dfdc;
   --accent: #7a1f3d;
   --accent-text: #ffffff;
+  --accent-soft: #f3e6ea;
   --ok-bg: #e7f3ea;
   --ok: #276b3a;
   --warn-bg: #fdf0e1;
-  --warn: #9a5200;
+  --warn: #8a4a00;
   --danger: #b3261e;
   --stripe: #faf8f7;
-  color-scheme: light dark;
+  color-scheme: light; /* OSがダークモードでも常にライトで表示する */
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #18141a;
-    --card: #231e25;
-    --text: #efe9ec;
-    --muted: #a99ea4;
-    --line: #3a3239;
-    --accent: #d4708f;
-    --accent-text: #1a1215;
-    --ok-bg: #1f3325;
-    --ok: #8fd3a2;
-    --warn-bg: #3a2a15;
-    --warn: #f0b670;
-    --danger: #ff8a80;
-    --stripe: #282229;
-  }
-}
-
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body {
@@ -40,15 +23,11 @@ body {
   font: 15px/1.5 -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
   padding-bottom: calc(64px + env(safe-area-inset-bottom));
 }
-.top {
-  position: sticky; top: 0; z-index: 5;
-  background: var(--accent); color: var(--accent-text);
-  padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
-}
-.top h1 { margin: 0; font-size: 17px; }
-.top small { font-weight: normal; opacity: .8; margin-left: 6px; }
+.top { max-width: 1080px; margin: 0 auto; padding: calc(14px + env(safe-area-inset-top)) 16px 0; }
+.top .store { font-size: 12px; color: var(--muted); letter-spacing: .04em; }
+.top h1 { margin: 0; font-size: 24px; line-height: 1.35; }
 
-main, .screen { max-width: 960px; margin: 0 auto; padding: 12px 16px; }
+main, .screen { max-width: 1080px; margin: 0 auto; padding: 12px 16px; }
 
 /* 画面の切り替え（body の state-xxx） */
 .screen, nav.tabs { display: none; }
@@ -70,7 +49,7 @@ body:not(.state-app) { padding-bottom: 24px; }
 #join-form input { font-size: 20px; letter-spacing: .12em; text-align: center; text-transform: uppercase; }
 .error-text { color: var(--danger); font-size: 13px; margin: 0; min-height: 1em; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.sync { font-size: 12px; background: rgba(255,255,255,.18); padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+.sync { font-size: 12px; background: var(--warn-bg); color: var(--warn); padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
 .invite { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
 .invite code { font-size: 18px; font-weight: 700; letter-spacing: .1em; }
 .invite small { flex: 1; }
@@ -183,16 +162,58 @@ table.report { border-collapse: separate; border-spacing: 0; font-size: 13px; wi
 .report .sum, .report tfoot td, .report tfoot th { font-weight: 700; }
 .report tr.unclassified th, .report tr.unclassified td { color: var(--warn); }
 
+/* メニュー：スマホは下タブ、PCは左メニュー */
 nav.tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
   background: var(--card); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
+nav.tabs .brand { display: none; }
 nav.tabs button {
-  flex: 1; font: inherit; font-size: 14px; border: 0; background: none; color: var(--muted);
-  padding: 12px 0; cursor: pointer; position: relative;
+  flex: 1 1 0; min-width: 0; min-height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font: inherit; font-size: 11px; line-height: 1.3; border: 0; background: none; color: var(--muted);
+  padding: 6px 0; cursor: pointer; position: relative;
 }
+nav.tabs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; }
+nav.tabs svg circle { fill: var(--card); }
 nav.tabs button.on { color: var(--accent); font-weight: 700; }
+nav.tabs .badge { position: absolute; top: 4px; left: 50%; margin-left: 6px; }
+@media (min-width: 900px) {
+  body.state-app { padding-left: 220px; padding-bottom: 24px; }
+  .state-app .top, .state-app main { padding-left: 32px; padding-right: 32px; }
+  .state-app .top { padding-top: 24px; }
+  .state-app nav.tabs {
+    top: 0; right: auto; width: 220px; padding: 24px 14px; flex-direction: column; gap: 4px;
+    border-top: 0; border-right: 1px solid var(--line);
+  }
+  nav.tabs .brand { display: block; padding: 0 10px 18px; font-size: 18px; font-weight: 700; }
+  nav.tabs .brand small { display: block; font-size: 12px; font-weight: normal; color: var(--muted); }
+  nav.tabs button {
+    flex: none; min-height: 44px; flex-direction: row; justify-content: flex-start; gap: 10px;
+    padding: 10px; border-radius: 8px; font-size: 14px; color: var(--text);
+  }
+  nav.tabs button:hover { background: var(--stripe); }
+  nav.tabs button.on { background: var(--accent-soft); }
+  nav.tabs svg { width: 18px; height: 18px; }
+  nav.tabs .badge { position: static; margin-left: auto; }
+  /* 「見る」（今月・分析・酒税）と「入れる」（取込・管理）の区切り */
+  nav.tabs button[data-tab=import] { margin-top: 17px; }
+  nav.tabs button[data-tab=import]::before {
+    content: ''; position: absolute; left: 10px; right: 10px; top: -11px; border-top: 1px solid var(--line);
+  }
+}
+/* 管理の中の切り替え（商品／取引先／設定） */
+.sub { display: none; }
+.sub.active { display: block; }
+.seg.wide-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin-bottom: 12px; }
+.seg.wide-seg button { padding: 10px 4px; }
+button.link { font: inherit; border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+ul.checks { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+ul.checks li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+ul.checks li:first-child { border-top: 0; }
+ul.checks .ok-text { color: var(--ok); font-weight: 600; }
+ul.checks li > :last-child { flex-shrink: 0; margin: 0; }
+ul.checks button.link.todo { color: var(--warn); font-weight: 600; }
 .badge {
   display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 99px;
   background: var(--warn); color: #fff; font-size: 11px; line-height: 18px;
@@ -236,6 +257,7 @@ table.lines-table { border-collapse: collapse; font-size: 12px; width: max-conte
 .lines-table td.cust { max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
 
 /* 商品CSVのプレビュー */
+#product-csv-card > summary { cursor: pointer; font-weight: 600; }
 .csv-plan { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .csv-plan p { margin: 0 0 6px; }
 ul.plain { margin: 0; padding-left: 1.2em; font-size: 14px; line-height: 1.8; }
@@ -290,9 +312,6 @@ table.report.official thead th { padding-left: 6px; padding-right: 6px; font-siz
   .ctl-wide { grid-column: 1 / -1; }
   .fy-card .ctl { max-width: calc(50% - 10px); }
 }
-details.official-card { margin-top: 20px; }
-details.official-card > summary { cursor: pointer; line-height: 1.6; }
-.official-title { font-weight: 600; font-size: 16px; }
-details.official-card[open] > summary { margin-bottom: 10px; }
-#official h3 { font-size: 15px; margin: 0 0 6px; }
+#official h3 { font-size: 15px; margin: 16px 0 8px; }
 #official h3 small { font-weight: normal; color: var(--muted); margin-left: 6px; }
+#official .row { margin-bottom: 12px; }

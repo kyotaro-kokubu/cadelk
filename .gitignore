@@ -9,3 +9,6 @@ firestore-debug.log
 
 # 商品マスタの元データ（取引先の商品構成のため公開しない。Firestore の seeds/tanomu に登録済み）
 seed/
+
+# 引き継ぎ（事業の内容を含むため公開しない）
+docs/handover-*.md
