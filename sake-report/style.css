@@ -337,7 +337,6 @@ h3.sec small, .card h2 small { font-weight: normal; font-size: 13px; color: var(
 .cmp { background: var(--stripe); border-radius: 8px; padding: 8px 10px; font-size: 12px; color: var(--muted); }
 .cmp b { display: block; font-size: 15px; font-weight: 600; color: var(--text); }
 .cmp b.none { color: var(--muted); font-weight: normal; }
-.split { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--line); }
 dl.uses { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 10px 0; font-size: 14px; }
 dl.uses dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 dl.uses.sum { background: var(--stripe); border-radius: 8px; padding: 10px 12px; }
@@ -383,7 +382,11 @@ ul.rank b { white-space: nowrap; }
 .chip.use { flex-shrink: 0; min-height: 32px; padding: 4px 12px; cursor: pointer; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .chip.use.u1 { background: var(--warn-bg); color: var(--warn); }
 .chip.use.u2 { background: var(--line); color: var(--text); }
-.pair-btn { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
+.paste { display: block; margin-top: 14px; font-size: 14px; }
+.paste textarea { display: block; width: 100%; margin: 6px 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: 16px/1.5 ui-monospace, monospace; resize: vertical; }
+.check { display: flex; gap: 8px; align-items: flex-start; margin: 14px 0 0; font-size: 14px; }
+.check input { flex-shrink: 0; width: 18px; height: 18px; margin: 2px 0 0; }
+.check small { display: block; }
 #pd-style[hidden] { display: none; }
 #delivery-match summary { cursor: pointer; font-size: 14px; }
 @media (min-width: 720px) {

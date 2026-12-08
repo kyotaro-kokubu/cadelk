@@ -1,5 +1,4 @@
-// 仕入（納品書＝速報、仕入先の請求書＝確定）の読み込み・検算・照合・取り寄せ候補
-import { nameKey, looseKey } from './normalize.js';
+// 仕入（納品書＝速報、仕入先の請求書＝確定）の読み込み・検算・自動保存の判定・照合
 
 export const USES = ['在庫用', '取り寄せ', '直送'];
 export const DOC_TYPES = ['納品書', '請求書'];
@@ -31,7 +30,6 @@ export function normalizePurchase(d, i = 0) {
     unitPrice: Number(l.unitPrice) || 0,
     amount: n(l.amount),
     use: USES.includes(l.use) ? l.use : '在庫用',
-    useManual: !!l.useManual,
     slipNo: String(l.slipNo || d.slipNo || '').trim(),
     date: l.date ? pad(l.date) : date,
   }));
@@ -61,11 +59,49 @@ export function checkPurchase(p) {
   return errors;
 }
 
+// 取り込んだ書類を「保存／確認待ち／飛ばす」に分ける。existing は保存済みと確認待ちの書類すべて
+// auto：検算が合い、保存したことがある仕入先で、同じ書類がまだないものだけを保存に回す
+export function planImport(list, existing, auto) {
+  const all = [...existing];
+  const save = [];
+  const waiting = [];
+  const skipped = [];
+  for (const p of list) {
+    const same = all.filter((x) => supplierKey(x.supplier) === supplierKey(p.supplier) && x.docType === p.docType);
+    const no = slipKey(p.slipNo);
+    const dup = all.find((x) => x.id === p.id) || (no && same.find((x) => slipKey(x.slipNo) === no));
+    if (dup?.status === '確定') {
+      skipped.push({ p, reasons: [dup.net === p.net && dup.total === p.total ? '保存済みの書類と同じ' : '同じ番号の保存済みの書類と金額が違う（内容を確認してください）'] });
+      continue;
+    }
+    // 自動のときは、確認待ちの書類（人が直している途中かもしれない）を上書きしない
+    if (dup && auto) {
+      waiting.push({ p: dup, reasons: ['すでに確認待ちにある'], kept: true });
+      continue;
+    }
+    const reasons = auto ? holdReasons(p, all, same, no) : [];
+    const doc = { ...p, id: dup?.id || p.id, status: auto && !reasons.length ? '確定' : '確認待ち', autoSaved: auto && !reasons.length };
+    if (doc.autoSaved) save.push({ p: doc, reasons });
+    else waiting.push({ p: doc, reasons });
+    if (dup) all.splice(all.indexOf(dup), 1);
+    all.push(doc);
+  }
+  return { save, waiting, skipped };
+}
+function holdReasons(p, all, same, no) {
+  const out = checkPurchase(p);
+  if (!p.lines.length && !p.tax) out.push('明細も消費税もなく、検算できない');
+  if (!all.some((x) => x.status === '確定' && supplierKey(x.supplier) === supplierKey(p.supplier))) out.push('初めての仕入先');
+  // 番号のない書類は、同じ日の書類があれば同じものかもしれない
+  if (same.some((x) => x.date === p.date && (!no || !slipKey(x.slipNo)))) out.push('伝票番号がなく、同じ日の書類がすでにある');
+  return out;
+}
+
 // 明細がない書類や、明細と合計の差は「在庫用」の1行として数える（合計額がいつも正）
 function itemsOf(p) {
   const sum = p.lines.reduce((s, l) => s + l.amount, 0);
   const items = p.lines.map((l, i) => ({ ...l, purchaseId: p.id, index: i, supplier: p.supplier, docType: p.docType }));
-  if (sum !== p.net) items.push({ name: '（明細との差）', qty: 0, amount: p.net - sum, use: '在庫用', useManual: true, slipNo: p.slipNo, date: p.date, purchaseId: p.id, index: -1, supplier: p.supplier, docType: p.docType });
+  if (sum !== p.net) items.push({ name: '（明細との差）', qty: 0, amount: p.net - sum, use: '在庫用', slipNo: p.slipNo, date: p.date, purchaseId: p.id, index: -1, supplier: p.supplier, docType: p.docType });
   return items;
 }
 
@@ -114,40 +150,4 @@ export function effectivePurchases(purchases) {
       diffs.push({ kind: '請求書にない納品書', supplier: v.p.supplier, slipNo: v.p.slipNo, date: v.p.date, note: v.sum, invoice: null });
   }
   return { items, diffs, matched };
-}
-
-// ---- 取り寄せ候補：前後2週間に、似た名前・同じ本数の売上があるか ----
-const bigrams = (s) => {
-  const out = new Map();
-  for (let i = 0; i < s.length - 1; i++) out.set(s.slice(i, i + 2), (out.get(s.slice(i, i + 2)) || 0) + 1);
-  return out;
-};
-export function similarity(a, b) {
-  const x = bigrams(looseKey(nameKey(a)));
-  const y = bigrams(looseKey(nameKey(b)));
-  let hit = 0;
-  let nx = 0;
-  let ny = 0;
-  for (const [k, v] of x) {
-    nx += v;
-    hit += Math.min(v, y.get(k) || 0);
-  }
-  for (const v of y.values()) ny += v;
-  return nx && ny ? (2 * hit) / (nx + ny) : 0;
-}
-const dayNo = (d) => Date.UTC(...d.split('/').map((v, i) => Number(v) - (i === 1 ? 1 : 0))) / 86400000;
-
-// sales: [{ date, name, bottles, customer }]
-// siblings: 同じ書類の明細。0円のおまけ（11本＋1本など）があれば、おまけ込みの本数でも探す
-export function orderedFor(line, sales, { days = 14, min = 0.6, siblings = [] } = {}) {
-  if (!(line.qty > 0) || !line.name || !line.amount) return null;
-  const bonus = siblings.filter((l) => !l.amount && l.name === line.name && l.slipNo === line.slipNo).reduce((s, l) => s + l.qty, 0);
-  const d0 = dayNo(line.date);
-  let best = null;
-  for (const s of sales) {
-    if ((s.bottles !== line.qty && s.bottles !== line.qty + bonus) || Math.abs(dayNo(s.date) - d0) > days) continue;
-    const score = similarity(line.name, s.name);
-    if (score >= min && (!best || score > best.score)) best = { ...s, score };
-  }
-  return best;
 }

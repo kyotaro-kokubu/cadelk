@@ -2,38 +2,68 @@
 import * as store from './cloud-store.js';
 import { $, esc, yen, num } from './dom.js';
 import { derived, today } from './derived.js';
-import { USES, checkPurchase, normalizePurchase, orderedFor, parsePurchaseJson } from './purchases.js';
+import { USES, checkPurchase, normalizePurchase, parsePurchaseJson, planImport } from './purchases.js';
 
 const fail = (e) => {
   console.error(e);
   alert('エラー: ' + (e?.message || e));
 };
 const edits = new Map(); // 確認待ちの書類で変えた区分（保存前）: id → { 行番号: 区分 }
-let message = '';
+// 取込の結果。毎晩の自動取込（ブラウザ操作）もこの表示と data-* を読むので、形を変えるときは README も直す
+let result = { state: '', text: '', saved: 0, waiting: 0, skipped: 0 };
 
-$('#purchase-input').addEventListener('change', async (e) => {
-  const files = [...e.target.files];
-  e.target.value = '';
-  const out = [];
-  for (const f of files) {
+function renderResult() {
+  const el = $('#purchase-message');
+  el.textContent = result.text;
+  for (const k of ['state', 'saved', 'waiting', 'skipped']) el.dataset[k] = result[k];
+  for (const x of [$('#purchase-input'), $('#purchase-paste-ok')]) x.disabled = result.state === 'working';
+}
+
+// sources: [{ label, read }]（ファイルか貼り付け）
+async function importPurchases(sources) {
+  const auto = $('#purchase-auto').checked;
+  const total = { save: [], waiting: [], skipped: [] };
+  const errors = [];
+  result = { state: 'working', text: '取り込んでいます…', saved: 0, waiting: 0, skipped: 0 };
+  renderResult();
+  for (const { label, read } of sources) {
     try {
-      const list = parsePurchaseJson(await f.text());
-      const have = new Set(store.getState().purchases.filter((p) => p.status === '確定').map((p) => p.id));
-      const fresh = list.filter((p) => !have.has(p.id));
-      await store.savePurchases(fresh.map((p) => ({ ...p, status: '確認待ち' })));
-      out.push(`${f.name}：${fresh.length}件を確認待ちに入れました${list.length - fresh.length ? `（確認済みと同じ書類 ${list.length - fresh.length}件は飛ばしました）` : ''}`);
+      const list = parsePurchaseJson(await read());
+      const plan = planImport(list, await store.fetchPurchases(), auto);
+      await store.savePurchases([...plan.save, ...plan.waiting.filter((x) => !x.kept)].map((x) => x.p));
+      for (const k of Object.keys(total)) total[k].push(...plan[k]);
     } catch (err) {
-      out.push(`${f.name}：${err instanceof SyntaxError ? '読み取り結果のファイル（JSON）ではありません' : err.message}`);
+      console.error(err);
+      errors.push(`${label}：${err instanceof SyntaxError ? '読み取り結果（JSON）として読めません' : err.code === 'unavailable' ? '通信できないため取り込めませんでした' : err.message}`);
     }
   }
-  message = out.join('\n');
+  const rows = (list) => list.map(({ p, reasons }) => `・${p.supplier} ${p.docType} ${p.date}${p.slipNo ? ` 伝票 ${p.slipNo}` : ''}${reasons.length ? `：${reasons.join('、')}` : ''}`);
+  const { save, waiting, skipped } = total;
+  const text = [
+    ...errors.map((x) => `エラー：${x}`),
+    `保存した件数：${save.length}件`, ...rows(save),
+    `確認待ちの件数：${waiting.length}件`, ...rows(waiting),
+    ...(skipped.length ? [`取り込まなかった件数：${skipped.length}件`, ...rows(skipped)] : []),
+  ].join('\n');
+  result = { state: errors.length ? 'error' : 'done', text, saved: save.length, waiting: waiting.length, skipped: skipped.length };
   renderPurchases();
+  return !errors.length;
+}
+
+$('#purchase-input').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (files.length) importPurchases(files.map((f) => ({ label: f.name, read: () => f.text() })));
+});
+$('#purchase-paste-ok').addEventListener('click', async () => {
+  const box = $('#purchase-paste');
+  const text = box.value;
+  if (text.trim() && (await importPurchases([{ label: '貼り付け', read: () => text }])) && box.value === text) box.value = '';
 });
 
-const useOf = (p, l, i, sale) => edits.get(p.id)?.[i] ?? (l.useManual ? l.use : l.use !== '在庫用' ? l.use : sale ? '取り寄せ' : '在庫用');
-const saleNote = (s) => `<small class="warn-text">${Number(s.date.slice(5, 7))}/${Number(s.date.slice(8))} ${esc(s.customer || '')}に${num(s.bottles)}本（${esc(s.name)}）</small>`;
+const useOf = (p, l, i) => edits.get(p.id)?.[i] ?? l.use;
 
-function waitingCard(p, sales) {
+function waitingCard(p) {
   const errors = checkPurchase(p);
   return `<div class="card buy" data-buy="${esc(p.id)}">
     <div class="card-head"><h2>${esc(p.supplier)}</h2><span class="chip">${p.docType}</span></div>
@@ -45,11 +75,10 @@ function waitingCard(p, sales) {
     ${p.note ? `<p class="muted">${esc(p.note)}</p>` : ''}
     ${
       p.lines.length
-        ? `<p class="muted">明細（${p.lines.length}行・${num(p.lines.reduce((s, l) => s + l.qty, 0))}本）　区分はタップで変えられます</p><ul class="simple">${p.lines
+        ? `<p class="muted">明細（${p.lines.length}行・${num(p.lines.reduce((s, l) => s + l.qty, 0))}本）　大口の取り寄せや直送のときだけ、右のボタンで区分を変えます</p><ul class="simple">${p.lines
             .map((l, i) => {
-              const sale = p.docType === '納品書' ? orderedFor(l, sales, { siblings: p.lines }) : null;
-              const use = useOf(p, l, i, sale);
-              return `<li><div>${esc(l.name)} ×${num(l.qty)} <small class="muted">${yen(l.amount)}</small>${sale ? `<br>${saleNote(sale)}` : ''}</div>
+              const use = useOf(p, l, i);
+              return `<li><div>${esc(l.name)} ×${num(l.qty)} <small class="muted">${yen(l.amount)}</small></div>
               <button class="chip use u${USES.indexOf(use)}" data-use="${i}" data-now="${use}">${use}</button></li>`;
             })
             .join('')}</ul>`
@@ -67,17 +96,9 @@ export function renderPurchases() {
   const byMonth = Map.groupBy ? Map.groupBy(confirmed, (p) => p.date.slice(0, 7)) : confirmed.reduce((m, p) => m.set(p.date.slice(0, 7), [...(m.get(p.date.slice(0, 7)) || []), p]), new Map());
   const open = new Set([...document.querySelectorAll('#purchases details[open]')].map((x) => x.dataset.month));
   const { diffs, matched } = d.purchases;
-  $('#purchase-message').textContent = message;
+  renderResult();
   $('#purchases').innerHTML = `
-    ${d.waiting.length ? `<h3 class="sec">確認待ち <small>${d.waiting.length}件</small></h3>${d.waiting.map((p) => waitingCard(p, d.sales)).join('')}` : ''}
-    ${
-      d.late.length
-        ? `<div class="card attention"><h2>取り寄せかもしれない明細 <small>${d.late.length}件</small></h2><p class="muted">保存したあとに、前後2週間で同じ本数・似た名前の売上が見つかりました。</p><ul class="simple">${d.late
-            .map((x) => `<li><div>${esc(x.name)} ×${num(x.qty)} <small class="muted">${esc(x.supplier)} ${esc(x.date.slice(5))}</small><br>${saleNote(x.sale)}</div>
-            <span class="pair-btn"><button class="btn small" data-late="${esc(x.purchaseId)}" data-i="${x.index}" data-to="取り寄せ">取り寄せ</button><button class="btn small" data-late="${esc(x.purchaseId)}" data-i="${x.index}" data-to="在庫用">在庫用のまま</button></span></li>`)
-            .join('')}</ul></div>`
-        : ''
-    }
+    ${d.waiting.length ? `<h3 class="sec">確認待ち <small>${d.waiting.length}件</small></h3>${d.waiting.map(waitingCard).join('')}` : ''}
     <div class="card"><h2>請求書との照合</h2>${
       !confirmed.some((p) => p.docType === '請求書')
         ? '<p class="muted">仕入先の請求書を保存すると、納品書と伝票番号で照合します。</p>'
@@ -92,7 +113,7 @@ export function renderPurchases() {
         ? [...byMonth]
             .map(
               ([m, list]) => `<details class="month" data-month="${m}" ${open.has(m) ? 'open' : ''}><summary><span class="m-label">${m.slice(0, 4)}年${Number(m.slice(5))}月</span><span class="m-meta">${list.length}件</span></summary><ul class="simple">${list
-                .map((p) => `<li data-buy="${esc(p.id)}"><div>${esc(p.supplier)} <span class="chip">${p.docType}</span><br><small class="muted">${esc(p.date)}・${p.slipNo ? `伝票 ${esc(p.slipNo)}・` : ''}税抜 ${yen(p.net)}</small></div><button class="btn small" data-buy-back>確認に戻す</button></li>`)
+                .map((p) => `<li data-buy="${esc(p.id)}"><div>${esc(p.supplier)} <span class="chip">${p.docType}</span>${p.autoSaved ? ' <span class="chip ok">自動保存</span>' : ''}<br><small class="muted">${esc(p.date)}・${p.slipNo ? `伝票 ${esc(p.slipNo)}・` : ''}税抜 ${yen(p.net)}</small></div><button class="btn small" data-buy-back>確認に戻す</button></li>`)
                 .join('')}</ul></details>`,
             )
             .join('')
@@ -103,27 +124,19 @@ export function renderPurchases() {
 $('#purchases').addEventListener('click', async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  const p = store.getState().purchases.find((x) => x.id === (b.dataset.late || b.closest('[data-buy]')?.dataset.buy));
+  const p = store.getState().purchases.find((x) => x.id === b.closest('[data-buy]')?.dataset.buy);
   if (!p) return;
   try {
-    if (b.dataset.late) {
-      const lines = p.lines.map((l, i) => (i === Number(b.dataset.i) ? { ...l, use: b.dataset.to, useManual: true } : l));
-      await store.savePurchases([{ ...p, lines }]);
-    } else if (b.dataset.use) {
+    if (b.dataset.use) {
       edits.set(p.id, { ...edits.get(p.id), [b.dataset.use]: USES[(USES.indexOf(b.dataset.now) + 1) % USES.length] });
       renderPurchases();
     } else if ('buyOk' in b.dataset) {
       const errors = checkPurchase(p);
       if (errors.length && !confirm(`${errors.join('\n')}\n\nこのまま保存しますか？（税抜合計 ${yen(p.net)} で数えます）`)) return;
-      const { sales } = derived();
-      const mine = edits.get(p.id) || {};
-      const lines = p.lines.map((l, i) => {
-        const use = useOf(p, l, i, p.docType === '納品書' ? orderedFor(l, sales, { siblings: p.lines }) : null);
-        return { ...l, use, useManual: l.useManual || i in mine || use !== '在庫用' };
-      });
-      await store.savePurchases([{ ...p, lines, status: '確定' }]);
+      const lines = p.lines.map((l, i) => ({ ...l, use: useOf(p, l, i) }));
+      await store.savePurchases([{ ...p, lines, status: '確定', autoSaved: false }]);
       edits.delete(p.id);
-    } else if ('buyBack' in b.dataset) await store.savePurchases([{ ...p, status: '確認待ち' }]);
+    } else if ('buyBack' in b.dataset) await store.savePurchases([{ ...p, status: '確認待ち', autoSaved: false }]);
     else if ('buyDel' in b.dataset) {
       if (confirm(`${p.supplier} ${p.date} の${p.docType}を削除しますか？`)) await store.deletePurchase(p.id);
     } else if ('buyEdit' in b.dataset) openDialog(p);

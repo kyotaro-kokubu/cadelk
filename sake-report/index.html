@@ -169,7 +169,7 @@
         <section id="import-buy" hidden>
           <div class="card">
             <h2>仕入を取り込む</h2>
-            <p class="muted">納品書・請求書を読み取った結果のファイル（JSON）を選ぶと「確認待ち」に入ります。合計額を確認して保存すると「今月」に数えます。</p>
+            <p class="muted">納品書・請求書を読み取った結果（JSON）をファイルで選ぶか、貼り付けると「確認待ち」に入ります。合計額を確認して保存すると「今月」に数えます。</p>
             <div class="row">
               <label class="btn primary file">
                 読み取り結果を選ぶ
@@ -177,7 +177,12 @@
               </label>
               <button class="btn" id="purchase-add">手で入力</button>
             </div>
-            <p class="muted pre" id="purchase-message"></p>
+            <label class="paste">読み取り結果を貼り付ける
+              <textarea id="purchase-paste" rows="3" spellcheck="false" autocomplete="off" placeholder='{ "purchases": [ … ] }'></textarea>
+            </label>
+            <div class="row"><button class="btn" id="purchase-paste-ok">貼り付けた内容を取り込む</button></div>
+            <label class="check"><input type="checkbox" id="purchase-auto" autocomplete="off" /> <span>問題のない書類は自動で保存する<small class="muted">検算が合い、保存したことがある仕入先で、同じ書類がまだないものだけ。ほかは「確認待ち」に残ります</small></span></label>
+            <p class="muted pre" id="purchase-message" role="status"></p>
           </div>
           <div id="purchases"></div>
         </section>

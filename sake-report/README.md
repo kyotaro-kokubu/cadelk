@@ -61,14 +61,14 @@ cd /Users/kokubunkyoutarou/Development/ca.del.k && npm run test:rules
 | `js/csv-parser.js` | タノムの請求CSV → 請求書・明細 |
 | `js/infomart.js` | インフォマートの請求明細CSV・商品マスタCSV |
 | `js/deliveries.js` | タノムの納品書CSV（速報）と請求の照合 |
-| `js/purchases.js` | 仕入の読み取り結果、検算、納品書と請求書の照合、取り寄せ候補 |
+| `js/purchases.js` | 仕入の読み取り結果、検算、自動保存の判定、納品書と請求書の照合 |
 | `js/style.js`・`js/mix.js` | ワインのタイプ・造り・国、打ち分けの集計 |
 | `js/progress.js` | 今月の累計と同じ時点の比較 |
 | `js/derived.js`・`js/view-*.js` | 計算結果のまとめと、今月・分析・仕入の画面 |
 
 ## 仕入の読み取り結果（JSON）
 
-「取込」→「仕入」で選ぶファイルの形。金額は円、`lines` の `amount` は税抜。値引きはマイナスの行、入金・振込・繰越は入れない。`qty` は本数（ケース×入数＋バラ）。
+「取込」→「仕入」でファイルを選ぶか、貼り付けて取り込む形。金額は円、`lines` の `amount` は税抜。値引きはマイナスの行、入金・振込・繰越は入れない。`qty` は本数（ケース×入数＋バラ）。
 請求書は、明細ごとに元の納品書の `slipNo` と `date` を付ける（納品書との照合に使う）。
 
 ```json
@@ -76,6 +76,20 @@ cd /Users/kokubunkyoutarou/Development/ca.del.k && npm run test:rules
   "net": 12000, "tax": 1200, "total": 13200, "file": "a.pdf",
   "lines": [ { "name": "赤ワインA 2023", "qty": 6, "unitPrice": 2000, "amount": 12000 } ] } ] }
 ```
+
+### 自動の取込（ブラウザ操作）
+
+1. 「取込」→「仕入」を開き、`#purchase-auto`（問題のない書類は自動で保存する。既定はオフ）にチェックを入れる
+2. `#purchase-paste` に JSON を入れて `#purchase-paste-ok` を押す
+3. `#purchase-message` の `data-state` が `working` から `done`（失敗があれば `error`）になるのを待ち、本文を読む。件数は `data-saved`・`data-waiting`・`data-skipped`、理由は本文の各行
+
+自動で保存するのは次をすべて満たす書類だけ（`planImport`）。ほかは「確認待ち」に残る。
+
+- 税抜＋消費税＝合計、明細の合計＝税抜（明細も消費税もない書類は検算できないので対象外）
+- 保存したことがある仕入先
+- 同じ仕入先・種類・伝票番号の書類がない（番号のない書類は、同じ日の書類もない）
+
+保存済みと同じ書類は取り込まない。確認待ちにある書類は、自動のときは上書きしない。同じ内容を2回入れても増えない。
 
 ## 商品マスタの初期データ
 

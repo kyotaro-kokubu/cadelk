@@ -35,7 +35,6 @@ export function monthProgress(sales, purchases, ym, today) {
   const bought = purchases.filter((p) => p.date.slice(0, 7) === ym && p.date <= today);
   const byUse = { 在庫用: 0, 取り寄せ: 0, 直送: 0 };
   for (const p of bought) byUse[p.use] += p.amount;
-  const stock = purchases.filter((p) => p.use === '在庫用');
   return {
     ym, current, day, tanomuOnly,
     sales: mine.reduce((s, x) => s + x.amount, 0),
@@ -46,10 +45,10 @@ export function monthProgress(sales, purchases, ym, today) {
     byUse,
     hasPurchases: bought.length > 0,
     buyDay,
-    stockPrev: has(purchases, prev) ? at(stock, prev, buyDay) ?? 0 : null,
+    purchasesPrev: at(purchases, prev, buyDay),
     curves: {
       sales: cumulative(mine, ym).slice(0, day),
-      stock: cumulative(stock.filter((p) => p.date <= today), ym).slice(0, buyDay),
+      purchases: cumulative(bought, ym).slice(0, buyDay),
       prev: has(base, prev) ? cumulative(base, prev) : [],
     },
   };

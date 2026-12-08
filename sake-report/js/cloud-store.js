@@ -4,6 +4,7 @@ import {
   doc,
   collection,
   onSnapshot,
+  getDocsFromServer,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -203,6 +204,11 @@ async function saveAll(name, docs, onProgress) {
 // 同じ納品番号は、あとから取り込んだ内容で置き換える
 export const saveDeliveries = (list, onProgress) => saveAll('deliveries', list.map((d) => [d.deliveryNo.replace(/\//g, '-'), d]), onProgress);
 export const deleteDelivery = (no) => deleteDoc(doc(db, 'stores', storeId, 'deliveries', no.replace(/\//g, '-')));
+// 重複や仕入先の判定に使うので、端末のキャッシュではなくサーバーの最新を読む
+export async function fetchPurchases() {
+  const snap = await getDocsFromServer(collection(db, 'stores', storeId, 'purchases'));
+  return snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+}
 export const savePurchases = (list) => saveAll('purchases', list.map(({ id, ...p }) => [id, p]));
 export const deletePurchase = (id) => deleteDoc(doc(db, 'stores', storeId, 'purchases', id));
 

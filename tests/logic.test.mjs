@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { parseInfomartCsv, isInfomartCsv, parseInfomartProductCsv, planInfomartProducts } from '../sake-report/js/infomart.js';
 import { parseTanomuDeliveryCsv, isTanomuDeliveryCsv, matchDeliveries } from '../sake-report/js/deliveries.js';
 import { parseTanomuCsv } from '../sake-report/js/csv-parser.js';
-import { parsePurchaseJson, checkPurchase, effectivePurchases, orderedFor } from '../sake-report/js/purchases.js';
+import { parsePurchaseJson, checkPurchase, effectivePurchases, planImport } from '../sake-report/js/purchases.js';
 import { monthProgress, addMonths } from '../sake-report/js/progress.js';
 import { styleFromCategories, typeOfStyle, countryOf, makesOf } from '../sake-report/js/style.js';
 import { monthlyMix, monthsOf, yearOf } from '../sake-report/js/mix.js';
@@ -116,25 +116,33 @@ test('仕入：確認待ちは数えない', () => {
   assert.equal(effectivePurchases(parsePurchaseJson(JSON.stringify([buy({ status: '確認待ち' })]))).items.length, 0);
 });
 
-test('取り寄せ候補：2週間以内・同じ本数・似た名前だけ', () => {
-  const line = { date: '2026/12/05', name: 'カンティーナ・テスト バローロ 2020', qty: 2, amount: 8000 };
-  const s = { date: '2026/12/10', name: 'テスト/バローロ VT20', bottles: 2, customer: '店X' };
-  assert.equal(orderedFor(line, [s], { min: 0.5 })?.customer, '店X');
-  assert.equal(orderedFor(line, [{ ...s, bottles: 3 }], { min: 0.5 }), null);
-  assert.equal(orderedFor(line, [{ ...s, date: '2026/12/25' }], { min: 0.5 }), null);
-  assert.equal(orderedFor(line, [{ ...s, name: '別の生産者/シャルドネ' }], { min: 0.5 }), null);
+test('仕入の自動保存：検算・既知の仕入先・重複なしをすべて満たすものだけ', () => {
+  const parse = (...o) => parsePurchaseJson(JSON.stringify(o.map((x) => buy({ status: undefined, ...x }))));
+  const known = parsePurchaseJson(JSON.stringify([buy()]));
+  const reasons = (o, existing = known) => planImport(parse(o), existing, true).waiting[0]?.reasons.join() ?? '';
+  const ok = planImport(parse({ slipNo: '600', supplier: '仕入先B' }), known, true);
+  assert.deepEqual([ok.save.length, ok.save[0].p.status, ok.save[0].p.autoSaved], [1, '確定', true]);
+  assert.match(reasons({ slipNo: '600', tax: 200 }), /消費税が合計と合いません/);
+  assert.match(reasons({ slipNo: '600', net: 2000, tax: 200, total: 2200 }), /明細の合計/);
+  assert.match(reasons({ slipNo: '600', net: 3000, tax: 0, total: 3000, lines: [] }), /検算できない/);
+  assert.match(reasons({ slipNo: '600', supplier: '仕入先C' }), /初めての仕入先/);
+  assert.match(reasons({ slipNo: '600' }, known.map((p) => ({ ...p, status: '確認待ち' }))), /初めての仕入先/);
+  assert.match(reasons({ slipNo: '' }), /同じ日の書類/);
+  // 保存済みは取り込まない（番号の書き方が違っても、あとから番号を直した書類でも）。金額が違えば知らせる
+  assert.match(planImport(parse({ slipNo: '512' }), known, true).skipped[0].reasons[0], /保存済みの書類と同じ/);
+  assert.match(planImport(parse({ slipNo: '512' }), known.map((p) => ({ ...p, id: 'old' })), false).skipped[0].reasons[0], /保存済みの書類と同じ/);
+  assert.match(planImport(parse({ total: 3301 }), known, true).skipped[0].reasons[0], /金額が違う/);
+  // 同じ取込の中の重複は1件だけ保存
+  const twice = planImport(parse({ slipNo: '600' }, { slipNo: '0600' }), known, true);
+  assert.deepEqual([twice.save.length, twice.waiting.length, twice.skipped.length], [1, 0, 1]);
 });
 
-test('取り寄せ候補：0円のおまけは、同じ伝票・同じ品名なら本数に足して探し、単独では候補にしない', () => {
-  const line = { date: '2026/12/05', name: 'テスト/プロセッコ', qty: 11, amount: 11000, slipNo: 'A1' };
-  const free = { ...line, qty: 1, amount: 0 };
-  const sale = (bottles) => [{ date: '2026/12/07', name: 'テスト/プロセッコ', bottles, customer: '店X' }];
-  const siblings = [line, free];
-  assert.equal(orderedFor(line, sale(12), { siblings })?.customer, '店X');
-  assert.equal(orderedFor(line, sale(11), { siblings })?.customer, '店X');
-  assert.equal(orderedFor(line, sale(12)), null);
-  assert.equal(orderedFor(line, sale(12), { siblings: [line, { ...free, slipNo: 'B2' }] }), null);
-  assert.equal(orderedFor(free, sale(1), { siblings }), null);
+test('仕入の取込：自動でなければすべて確認待ち。確認待ちの書類は、自動のときだけ上書きしない', () => {
+  const list = parsePurchaseJson(JSON.stringify([buy()]));
+  const waiting = [{ ...list[0], id: 'old', status: '確認待ち' }];
+  const manual = planImport(list, waiting, false);
+  assert.deepEqual([manual.save.length, manual.waiting[0].p.id, manual.waiting[0].p.status, manual.waiting[0].kept], [0, 'old', '確認待ち', undefined]);
+  assert.equal(planImport(list, waiting, true).waiting[0].kept, true);
 });
 
 test('今月：取り込んだ最後の日までで比べ、途中はタノムだけで比べる', () => {
@@ -146,7 +154,8 @@ test('今月：取り込んだ最後の日までで比べ、途中はタノム�
   assert.equal(r.salesPrev, 80);
   assert.equal(r.salesLastYear, null);
   assert.equal(r.purchases, 35);
-  assert.equal(r.stockPrev, null);
+  assert.equal(r.purchasesPrev, null);
+  assert.equal(r.curves.purchases.at(-1), 35);
   assert.equal(addMonths('2026/01', -1), '2025/12');
 });
 

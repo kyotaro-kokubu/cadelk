@@ -5,7 +5,6 @@ import { derived, today } from './derived.js';
 import { monthProgress, addMonths, daysIn } from './progress.js';
 
 let ym = null;
-const USE_COLORS = { 在庫用: 'var(--accent)', 取り寄せ: '#d9a3b4', 直送: '#b9adb1' };
 const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8))}` : '');
 
 bindTips($('#month'));
@@ -31,11 +30,12 @@ export function renderMonth() {
   const cmp = (label, v) => `<div class="cmp"><span>${label}</span><b class="${v == null ? 'none' : ''}">${v == null ? 'データなし' : yen(v)}</b></div>`;
   const ymd = (x) => (x.slice(0, 4) === now.slice(0, 4) ? '' : `${x.slice(0, 4)}/`) + md(x);
   const through = [r.through.tanomu && `タノム ${ymd(r.through.tanomu)}`, r.through.infomart && `インフォマート ${ymd(r.through.infomart)}`].filter(Boolean).join('・');
+  // 大口の取り寄せなど、区分を付けたものがあるときだけ内訳を出す
+  const others = Object.entries(r.byUse).filter(([k, v]) => k !== '在庫用' && v);
   const review = s.products.filter((p) => p.needsReview).length;
   const unreg = Number(document.querySelector('.unreg-badge')?.textContent) || 0;
   const todo = [
     d.waiting.length && ['import:buy', `確認待ちの仕入の書類が ${d.waiting.length}件 あります`],
-    d.late.length && ['import:buy', `取り寄せかもしれない仕入の明細が ${d.late.length}件 あります`],
     unreg && ['admin:products', `未登録の商品が ${unreg}件 あります`],
     review && ['admin:review', `要確認の商品が ${review}件 あります`],
   ].filter(Boolean);
@@ -66,16 +66,13 @@ export function renderMonth() {
       <div class="card">
         <div class="card-head"><h2>仕入</h2><span class="muted">確認済みの書類だけ</span></div>
         <p class="big ${r.hasPurchases ? '' : 'none'}">${r.hasPurchases ? yen(r.purchases) : 'まだありません'}</p>
-        <div class="split">${Object.entries(r.byUse).filter(([, v]) => v > 0).map(([k, v]) => `<i style="flex:${v};background:${USE_COLORS[k]}"></i>`).join('')}</div>
-        <dl class="uses">${Object.entries(r.byUse)
-          .map(([k, v]) => `<dt><i style="background:${USE_COLORS[k]}"></i>${k}${k === '取り寄せ' ? '（売り先あり）' : ''}</dt><dd>${yen(v)}</dd>`)
-          .join('')}</dl>
-        <div class="cmps">${cmp(`${same('前月')}の在庫用`, r.stockPrev)}</div>
+        ${others.length ? `<p class="muted">${others.map(([k, v]) => `うち${k} ${yen(v)}`).join('・')}</p>` : ''}
+        <div class="cmps">${cmp(same('前月'), r.purchasesPrev)}</div>
       </div>
     </div>
     <div class="card">
       <div class="card-head"><h2>日ごとの累計</h2>
-        <span class="legend"><span><i class="ln" style="background:var(--text)"></i>売上</span><span><i class="ln" style="background:var(--accent)"></i>在庫用の仕入</span><span><i class="ln" style="background:#b9adb1"></i>前月の売上${r.tanomuOnly ? '（タノム）' : ''}</span></span>
+        <span class="legend"><span><i class="ln" style="background:var(--text)"></i>売上</span><span><i class="ln" style="background:var(--accent)"></i>仕入</span><span><i class="ln" style="background:#b9adb1"></i>前月の売上${r.tanomuOnly ? '（タノム）' : ''}</span></span>
       </div>
       ${chart(r)}
     </div>`;
@@ -83,8 +80,8 @@ export function renderMonth() {
 
 function chart(r) {
   const days = daysIn(r.ym);
-  const { sales, stock, prev } = r.curves;
-  const max = niceMax(Math.max(1, ...sales, ...stock, ...prev));
+  const { sales, purchases, prev } = r.curves;
+  const max = niceMax(Math.max(1, ...sales, ...purchases, ...prev));
   const [W, H, L, T, B] = [720, 220, 52, 12, 24];
   const x = (i) => L + ((W - L - 10) * i) / (days - 1);
   const y = (v) => T + (H - T - B) * (1 - v / max);
@@ -99,14 +96,14 @@ function chart(r) {
   const tips = Array.from({ length: days }, (_, i) => {
     const t = [`${i + 1}日まで`];
     if (i < sales.length) t.push(`売上 ${yen(sales[i])}`);
-    if (i < stock.length) t.push(`在庫用の仕入 ${yen(stock[i])}`);
+    if (i < purchases.length) t.push(`仕入 ${yen(purchases[i])}`);
     if (i < prev.length) t.push(`前月の売上 ${yen(prev[i])}`);
     return `<rect class="hit" x="${x(i) - w / 2}" y="${T}" width="${w}" height="${H - T - B}" data-tip="${esc(t.join('\n'))}"/>`;
   }).join('');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="今月の売上と在庫用の仕入、前月の売上の日ごとの累計">
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="今月の売上と仕入、前月の売上の日ごとの累計">
     ${[0, 0.5, 1].map((f) => `<line x1="${L}" x2="${W - 10}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(max * f) + 4}" text-anchor="end">${man(max * f)}</text>`).join('')}
     ${[1, 10, 20, days].map((n) => `<text x="${x(n - 1)}" y="${H - 6}" text-anchor="${n === days ? 'end' : n === 1 ? 'start' : 'middle'}">${n}日</text>`).join('')}
-    ${line(prev, '#b9adb1')}${line(stock, 'var(--accent)')}${line(sales, 'var(--text)')}${tips}</svg>`;
+    ${line(prev, '#b9adb1')}${line(purchases, 'var(--accent)')}${line(sales, 'var(--text)')}${tips}</svg>`;
 }
 export const man = (v) => (v >= 10000 ? `${(v / 10000).toLocaleString('ja-JP', { maximumFractionDigits: 1 })}万` : num(v));
 export function niceMax(v) {
