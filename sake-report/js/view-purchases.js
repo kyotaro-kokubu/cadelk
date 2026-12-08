@@ -38,14 +38,16 @@ function waitingCard(p, sales) {
   return `<div class="card buy" data-buy="${esc(p.id)}">
     <div class="card-head"><h2>${esc(p.supplier)}</h2><span class="chip">${p.docType}</span></div>
     <p class="muted">${esc(p.date)}${p.slipNo ? `・伝票 ${esc(p.slipNo)}` : ''}${p.file ? `・${esc(p.file)}` : ''}</p>
-    <dl class="uses sum"><dt><b>税抜合計</b></dt><dd><b>${yen(p.net)}</b></dd><dt>消費税</dt><dd>${yen(p.tax)}</dd><dt>合計（税込）</dt><dd>${yen(p.total)}</dd></dl>
+    <dl class="uses sum"><dt><b>税抜合計</b></dt><dd><b>${yen(p.net)}</b></dd>${
+      p.docType === '納品書' && !p.tax && p.total === p.net ? '<dt>消費税</dt><dd>請求書で計算</dd>' : `<dt>消費税</dt><dd>${yen(p.tax)}</dd><dt>合計（税込）</dt><dd>${yen(p.total)}</dd>`
+    }</dl>
     ${errors.length ? errors.map((x) => `<p class="reconcile ng">⚠ ${esc(x)}</p>`).join('') : '<p class="reconcile ok">✓ 検算OK（税抜＋消費税＝合計）</p>'}
     ${p.note ? `<p class="muted">${esc(p.note)}</p>` : ''}
     ${
       p.lines.length
         ? `<p class="muted">明細（${p.lines.length}行・${num(p.lines.reduce((s, l) => s + l.qty, 0))}本）　区分はタップで変えられます</p><ul class="simple">${p.lines
             .map((l, i) => {
-              const sale = p.docType === '納品書' ? orderedFor(l, sales) : null;
+              const sale = p.docType === '納品書' ? orderedFor(l, sales, { siblings: p.lines }) : null;
               const use = useOf(p, l, i, sale);
               return `<li><div>${esc(l.name)} ×${num(l.qty)} <small class="muted">${yen(l.amount)}</small>${sale ? `<br>${saleNote(sale)}` : ''}</div>
               <button class="chip use u${USES.indexOf(use)}" data-use="${i}" data-now="${use}">${use}</button></li>`;
@@ -116,7 +118,7 @@ $('#purchases').addEventListener('click', async (e) => {
       const { sales } = derived();
       const mine = edits.get(p.id) || {};
       const lines = p.lines.map((l, i) => {
-        const use = useOf(p, l, i, p.docType === '納品書' ? orderedFor(l, sales) : null);
+        const use = useOf(p, l, i, p.docType === '納品書' ? orderedFor(l, sales, { siblings: p.lines }) : null);
         return { ...l, use, useManual: l.useManual || i in mine || use !== '在庫用' };
       });
       await store.savePurchases([{ ...p, lines, status: '確定' }]);

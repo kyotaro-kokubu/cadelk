@@ -138,12 +138,14 @@ export function similarity(a, b) {
 const dayNo = (d) => Date.UTC(...d.split('/').map((v, i) => Number(v) - (i === 1 ? 1 : 0))) / 86400000;
 
 // sales: [{ date, name, bottles, customer }]
-export function orderedFor(line, sales, { days = 14, min = 0.6 } = {}) {
-  if (!(line.qty > 0) || !line.name) return null;
+// siblings: 同じ書類の明細。0円のおまけ（11本＋1本など）があれば、おまけ込みの本数でも探す
+export function orderedFor(line, sales, { days = 14, min = 0.6, siblings = [] } = {}) {
+  if (!(line.qty > 0) || !line.name || !line.amount) return null;
+  const bonus = siblings.filter((l) => !l.amount && l.name === line.name && l.slipNo === line.slipNo).reduce((s, l) => s + l.qty, 0);
   const d0 = dayNo(line.date);
   let best = null;
   for (const s of sales) {
-    if (s.bottles !== line.qty || Math.abs(dayNo(s.date) - d0) > days) continue;
+    if ((s.bottles !== line.qty && s.bottles !== line.qty + bonus) || Math.abs(dayNo(s.date) - d0) > days) continue;
     const score = similarity(line.name, s.name);
     if (score >= min && (!best || score > best.score)) best = { ...s, score };
   }

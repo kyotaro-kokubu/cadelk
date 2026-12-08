@@ -117,12 +117,24 @@ test('仕入：確認待ちは数えない', () => {
 });
 
 test('取り寄せ候補：2週間以内・同じ本数・似た名前だけ', () => {
-  const line = { date: '2026/12/05', name: 'カンティーナ・テスト バローロ 2020', qty: 2 };
+  const line = { date: '2026/12/05', name: 'カンティーナ・テスト バローロ 2020', qty: 2, amount: 8000 };
   const s = { date: '2026/12/10', name: 'テスト/バローロ VT20', bottles: 2, customer: '店X' };
   assert.equal(orderedFor(line, [s], { min: 0.5 })?.customer, '店X');
   assert.equal(orderedFor(line, [{ ...s, bottles: 3 }], { min: 0.5 }), null);
   assert.equal(orderedFor(line, [{ ...s, date: '2026/12/25' }], { min: 0.5 }), null);
   assert.equal(orderedFor(line, [{ ...s, name: '別の生産者/シャルドネ' }], { min: 0.5 }), null);
+});
+
+test('取り寄せ候補：0円のおまけは、同じ伝票・同じ品名なら本数に足して探し、単独では候補にしない', () => {
+  const line = { date: '2026/12/05', name: 'テスト/プロセッコ', qty: 11, amount: 11000, slipNo: 'A1' };
+  const free = { ...line, qty: 1, amount: 0 };
+  const sale = (bottles) => [{ date: '2026/12/07', name: 'テスト/プロセッコ', bottles, customer: '店X' }];
+  const siblings = [line, free];
+  assert.equal(orderedFor(line, sale(12), { siblings })?.customer, '店X');
+  assert.equal(orderedFor(line, sale(11), { siblings })?.customer, '店X');
+  assert.equal(orderedFor(line, sale(12)), null);
+  assert.equal(orderedFor(line, sale(12), { siblings: [line, { ...free, slipNo: 'B2' }] }), null);
+  assert.equal(orderedFor(free, sale(1), { siblings }), null);
 });
 
 test('今月：取り込んだ最後の日までで比べ、途中はタノムだけで比べる', () => {

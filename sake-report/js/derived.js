@@ -26,7 +26,7 @@ export function derived() {
   // 仕入のあとで売上が入り、取り寄せらしいとわかった明細（まだ人が区分を決めていないもの）
   const late = purchases.items
     .filter((x) => x.use === '在庫用' && !x.useManual && x.index >= 0)
-    .map((x) => ({ ...x, sale: orderedFor(x, sales) }))
+    .map((x) => ({ ...x, sale: orderedFor(x, sales, { siblings: purchases.items.filter((y) => y.purchaseId === x.purchaseId) }) }))
     .filter((x) => x.sale);
   const waiting = s.purchases.filter((p) => p.status !== '確定').sort((a, b) => a.date.localeCompare(b.date));
   memo = { deps, value: { match, sales, purchases, late, waiting } };
