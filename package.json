@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "emulators": "firebase emulators:start --only auth,firestore --project demo-cadelk",
-    "test:rules": "node --test tests/*.test.mjs"
+    "test": "node --test tests/logic.test.mjs",
+    "test:rules": "node --test tests/rules.test.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4",

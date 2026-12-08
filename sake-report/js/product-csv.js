@@ -4,6 +4,7 @@
 import { parseCsv, specToMl } from './csv-parser.js';
 import { nameKey, cleanName, looseKey } from './normalize.js';
 import { guessProduct } from './master.js';
+import { countryOf, makesOf, styleFromCategories } from './style.js';
 
 const REQUIRED = ['商品名', '規格', '単価', '単価単位'];
 // タノムのカテゴリ番号（管理画面の大分類）
@@ -76,6 +77,9 @@ function guessFor(item) {
   return { kind, group, volumeMl, needsReview };
 }
 
+// 分析用のタイプ・造り・国（カテゴリと商品名の絵文字から）
+const styleFields = (item) => ({ style: styleFromCategories(item.cats), makes: makesOf(item.rawName), country: countryOf(item.rawName) });
+
 const priceFields = (item) => ({
   unitPrice: item.unitPrice,
   priceUnit: item.priceUnit || null,
@@ -102,7 +106,7 @@ export function planMasterUpdate(items, products) {
   }
   const plan = {
     updates: [], creates: [], unchanged: 0, priceChanged: 0, volumeConflicts: [], reviewNew: 0, autoFixed: 0,
-    renamed: [], caseKept: [],
+    renamed: [], caseKept: [], styled: 0,
   };
   const touched = new Set();
 
@@ -128,6 +132,7 @@ export function planMasterUpdate(items, products) {
         source: 'tanomu-csv',
         needsReview: g.needsReview,
         ...priceFields(it),
+        ...styleFields(it),
       });
       continue;
     }
@@ -140,6 +145,14 @@ export function planMasterUpdate(items, products) {
       else ch.caseSize = it.caseSize;
     }
     for (const [k, v] of Object.entries(priceFields(it))) if ((p[k] ?? null) !== (v ?? null)) ch[k] = v;
+    const st = styleFields(it);
+    // 手で選んだタイプは上書きしない
+    if (st.style && st.style !== p.style && !p.styleManual) {
+      ch.style = st.style;
+      plan.styled++;
+    }
+    if (st.makes.length && String(st.makes) !== String(p.makes || [])) ch.makes = st.makes;
+    if (st.country && st.country !== p.country) ch.country = st.country;
     if ('unitPrice' in ch && p.unitPrice != null) plan.priceChanged++;
     if (!(p.keys || []).includes(it.key)) ch.keys = [...(p.keys || []), it.key];
 

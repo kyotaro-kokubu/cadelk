@@ -74,13 +74,15 @@
 
     <!-- アプリ本体 -->
     <main id="screen-app" class="screen">
-      <!-- 今月（売上の速報・仕入の取込ができたら、進み具合を出す） -->
+      <!-- 今月（売上と仕入の進み具合） -->
       <section id="tab-month" class="tab">
         <div id="month"></div>
       </section>
 
       <!-- 分析 -->
       <section id="tab-analysis" class="tab">
+        <div id="analysis"></div>
+        <h3 class="sec">容量区分・品目の表 <small>坂田さんのExcelと同じ分け方・4〜3月</small></h3>
         <div class="card fy-card">
           <label class="ctl"><span class="ctl-label">年度</span><select class="fy-select"></select></label>
         </div>
@@ -136,21 +138,49 @@
 
       <!-- 取込 -->
       <section id="tab-import" class="tab">
-        <div class="card">
-          <h2>請求書を取り込む</h2>
-          <p class="muted">タノムの請求書PDF（「請求内容の詳細」→ダウンロード）か、請求CSV（期間を指定して一括ダウンロード）を選んでください。複数まとめて選べます。同じ請求番号は二重に取り込まれません。</p>
-          <label class="btn primary file">
-            PDF・CSVを選ぶ
-            <input id="pdf-input" type="file" accept="application/pdf,.pdf,text/csv,.csv" multiple hidden />
-          </label>
+        <div class="seg wide-seg" id="import-seg">
+          <button data-v="sell" class="on">売上</button>
+          <button data-v="buy">仕入<span class="badge" id="buy-badge" hidden></span></button>
         </div>
-        <div id="import-results"></div>
-        <div class="card">
-          <h2>取込済みの請求書 <small>請求日別</small></h2>
-          <p class="muted">請求日の月ごとに表示しています（金額は税込の請求額）。「分析」と「酒税」の数量は、取引日の月ごとに数えます。</p>
-          <div id="import-reconcile"></div>
-          <div id="invoice-list"></div>
-        </div>
+        <section id="import-sell">
+          <div class="card">
+            <h2>売上を取り込む</h2>
+            <p class="muted">次のファイルをまとめて選べます。種類は自動で見分けます。同じ請求番号・納品番号は二重に数えません。</p>
+            <ul class="plain muted">
+              <li><b>タノムの請求CSV・請求書PDF</b>：確定の売上（月ごと）</li>
+              <li><b>タノムの納品書CSV</b>：月の途中の速報（1〜2週間ごと）。請求を取り込むと置き換わります</li>
+              <li><b>インフォマートの請求明細CSV</b>（商品単位）：確定の売上</li>
+            </ul>
+            <label class="btn primary file">
+              PDF・CSVを選ぶ
+              <input id="pdf-input" type="file" accept="application/pdf,.pdf,text/csv,.csv" multiple hidden />
+            </label>
+          </div>
+          <div id="delivery-results"></div>
+          <div id="import-results"></div>
+          <div id="delivery-match"></div>
+          <div class="card">
+            <h2>取込済みの請求書 <small>請求日別</small></h2>
+            <p class="muted">請求日の月ごとに表示しています（金額は税込の請求額）。「分析」と「酒税」の数量は、取引日の月ごとに数えます。</p>
+            <div id="import-reconcile"></div>
+            <div id="invoice-list"></div>
+          </div>
+        </section>
+        <section id="import-buy" hidden>
+          <div class="card">
+            <h2>仕入を取り込む</h2>
+            <p class="muted">納品書・請求書を読み取った結果のファイル（JSON）を選ぶと「確認待ち」に入ります。合計額を確認して保存すると「今月」に数えます。</p>
+            <div class="row">
+              <label class="btn primary file">
+                読み取り結果を選ぶ
+                <input id="purchase-input" type="file" accept="application/json,.json" multiple hidden />
+              </label>
+              <button class="btn" id="purchase-add">手で入力</button>
+            </div>
+            <p class="muted pre" id="purchase-message"></p>
+          </div>
+          <div id="purchases"></div>
+        </section>
       </section>
 
       <!-- 管理 -->
@@ -163,8 +193,8 @@
         <section id="tab-products" class="sub">
           <div id="unregistered"></div>
           <details class="card" id="product-csv-card">
-            <summary>商品マスタをタノムの商品CSVで更新</summary>
-            <p class="muted">タノム管理画面からダウンロードした商品CSVを選ぶと、変更内容を確認してから反映できます。取り込むのは商品名・コード・規格（容量）・入数・注文単位・税区分・単価です（在庫数・上代・バーコードは取り込みません）。手で直した品目・容量・入数は上書きしません。タノムで商品名が変わった商品（賞味期限の日付の有無など）は、新しい商品にせず今の商品につなぎます。</p>
+            <summary>商品マスタを商品CSVで更新（タノム・インフォマート）</summary>
+            <p class="muted">タノム管理画面からダウンロードした商品CSVを選ぶと、変更内容を確認してから反映できます。取り込むのは商品名・コード・規格（容量）・入数・注文単位・税区分・単価です（在庫数・上代・バーコードは取り込みません）。手で直した品目・容量・入数は上書きしません。タノムで商品名が変わった商品（賞味期限の日付の有無など）は、新しい商品にせず今の商品につなぎます。ワインのタイプ（泡・白・赤など）はカテゴリから付けます。<br>インフォマートの商品マスタCSVも選べます。まだない商品を登録し、タイプを付けます（容量が入っていないので「要確認」になります）。</p>
             <label class="btn file">
               商品CSVを選ぶ
               <input id="product-csv-input" type="file" accept="text/csv,.csv" hidden />
@@ -252,11 +282,34 @@
         </div>
         <label>商品の種類 <select name="group"></select></label>
         <label id="pd-kind">酒類の品目 <select name="kind"></select></label>
+        <label id="pd-style">ワインのタイプ（分析用） <select name="style"></select></label>
         <p class="muted">集計表の区分：<b id="pd-category"></b><br><span id="pd-price"></span></p>
         <div id="pd-alias"></div>
         <div class="row end">
           <button value="cancel" class="btn" formnovalidate>キャンセル</button>
           <button value="ok" class="btn primary">保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="purchase-dialog">
+      <form method="dialog" id="purchase-form">
+        <h2 id="pu-title">仕入を手で入力</h2>
+        <label>仕入先 <input name="supplier" list="supplier-list" required /></label>
+        <datalist id="supplier-list"></datalist>
+        <div class="grid2">
+          <label>書類 <select name="docType"><option>納品書</option><option>請求書</option></select></label>
+          <label>日付 <input name="date" type="date" required /></label>
+        </div>
+        <label>伝票番号 <input name="slipNo" /></label>
+        <label>税抜合計 <input name="net" type="number" inputmode="numeric" required /></label>
+        <div class="grid2">
+          <label>消費税 <input name="tax" type="number" inputmode="numeric" required /></label>
+          <label>合計（税込） <input name="total" type="number" inputmode="numeric" required /></label>
+        </div>
+        <div class="row end">
+          <button value="cancel" class="btn" formnovalidate>キャンセル</button>
+          <button value="ok" class="btn primary">確認待ちに入れる</button>
         </div>
       </form>
     </dialog>

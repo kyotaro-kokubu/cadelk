@@ -8,14 +8,17 @@ import { isTanomuCsv, parseTanomuCsv } from './csv-parser.js';
 import { isTanomuProductCsv, parseTanomuProductCsv, planMasterUpdate } from './product-csv.js';
 import { aggregate, breakdown, classifyLine, fiscalYears, fiscalYearOf, officialReport, customerIdOf, invoiceTaxes, reconcile, REPORT_COLUMNS, UNCLASSIFIED } from './aggregate.js';
 import { nameKey, cleanName } from './normalize.js';
-
-const $ = (s, el = document) => el.querySelector(s);
-const esc = (s) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const fmt = (n, digits = 0) =>
-  n ? n.toLocaleString('ja-JP', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '';
+import { $, esc, fmt, yen, readCsvText } from './dom.js';
+import { isInfomartCsv, parseInfomartCsv, isInfomartProductCsv, parseInfomartProductCsv, planInfomartProducts } from './infomart.js';
+import { isTanomuDeliveryCsv, parseTanomuDeliveryCsv } from './deliveries.js';
+import { STYLES } from './style.js';
+import { derived } from './derived.js';
+import { renderMonth } from './view-month.js';
+import { renderAnalysis } from './view-analysis.js';
+import { renderPurchases } from './view-purchases.js';
 
 let pending = []; // 取込前の請求書
+let pendingDeliveries = []; // 取込前の納品書（速報）
 const ui = { metric: 'bottles', mode: 'category', tax: loadPref('tax', 'excl'), basis: loadPref('basis', 'trade'), fy: null, drill: null, tableScroll: null, pageScroll: 0 };
 const session = { user: null, storeId: null, member: null, stopMembers: null };
 
@@ -106,7 +109,7 @@ async function enterStore(storeId, member) {
   store.start(storeId, session.user, scheduleRender);
   session.stopMembers = account.watchMembers(storeId, renderMembers);
   showScreen('app');
-  showTab('import'); // 「今月」の中身ができたら 'month' に変える
+  showTab('month');
   // オーナーは初回に商品マスタの初期データを入れる（途中で止まった場合も再開）
   if (member.role === 'owner') maybeSeed();
 }
@@ -118,6 +121,7 @@ function stopStore() {
   session.storeId = null;
   session.member = null;
   pending = [];
+  pendingDeliveries = [];
 }
 
 let seeding = false;
@@ -188,7 +192,20 @@ $('#screen-app').addEventListener('click', (e) => {
   if (sub === 'review') {
     setProductFilter('review');
     showTab(tab, 'products');
+  } else if (tab === 'import') {
+    showImport(sub || 'sell');
+    showTab(tab);
   } else showTab(tab, sub);
+});
+// 取込の中の切り替え（売上／仕入）
+function showImport(name) {
+  $('#import-seg').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === name));
+  $('#import-sell').hidden = name !== 'sell';
+  $('#import-buy').hidden = name !== 'buy';
+}
+$('#import-seg').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b) showImport(b.dataset.v);
 });
 
 let renderQueued = false;
@@ -213,9 +230,19 @@ $('#pdf-input').addEventListener('change', async (e) => {
   for (const f of files) {
     try {
       if (/\.csv$/i.test(f.name) || f.type === 'text/csv') {
-        const text = await f.text();
-        if (isTanomuProductCsv(text)) throw new Error('これは商品CSVです。「管理」の「商品」にある「商品マスタをタノムの商品CSVで更新」から取り込んでください');
-        if (!isTanomuCsv(text)) throw new Error('タノムの請求CSVとして読み取れませんでした');
+        const text = await readCsvText(f);
+        if (isTanomuDeliveryCsv(text)) {
+          const list = parseTanomuDeliveryCsv(text);
+          const nos = new Set(list.map((d) => d.deliveryNo));
+          pendingDeliveries = [...pendingDeliveries.filter((d) => !nos.has(d.deliveryNo)), ...list];
+          continue;
+        }
+        if (isInfomartCsv(text)) {
+          parseInfomartCsv(text).forEach((inv) => add({ ...inv, fileName: f.name }));
+          continue;
+        }
+        if (isTanomuProductCsv(text) || isInfomartProductCsv(text)) throw new Error('これは商品CSVです。「管理」の「商品」にある「商品マスタを商品CSVで更新」から取り込んでください');
+        if (!isTanomuCsv(text)) throw new Error('タノムの請求CSV・納品書CSV、インフォマートの請求明細CSVのどれとしても読み取れませんでした');
         parseTanomuCsv(text).forEach((inv) => add({ ...inv, fileName: f.name }));
       } else {
         const inv = await parseInvoicePdf(await f.arrayBuffer());
@@ -309,9 +336,11 @@ function renderPending() {
       <details class="card pending ${dup ? 'dup' : ''}" ${pending.length <= 2 ? 'open' : ''}>
         <summary>
           ${dup ? '<span class="dup-label">取込済み</span>' : '<span class="new-label">新規</span>'}
-          <b>${esc(inv.invoiceDate)}</b> ${esc(inv.customer)} 様
+          ${inv.source === 'infomart' ? '<span class="chip">インフォマート</span> ' : ''}<b>${esc(inv.invoiceDate)}</b> ${esc(inv.customer)} 様
           <small class="muted">No.${esc(inv.invoiceNo)} ／ ${inv.lines.length}明細 ／ ¥${fmt(inv.total)}${unreg ? ` ／ 未登録${unreg}` : ''}</small>
         </summary>
+        ${(inv.warnings || []).map((w) => `<p class="reconcile ng">⚠ ${esc(w)}</p>`).join('')}
+        ${inv.totalFrom === 'calc' ? '<p class="muted">請求額（税込）はアプリで計算しています。インフォマートの請求書の金額と同じか確認してください。</p>' : ''}
         <p class="muted">
           ${inv.sumOk === false ? '<b class="warn-text">明細の合計が小計と一致しません。読み取り結果を確認してください。</b><br>' : ''}
           ${
@@ -381,6 +410,59 @@ $('#import-results').addEventListener('click', async (e) => {
     }
   } catch (err) {
     t.disabled = false;
+    fail(err);
+  }
+});
+
+// 納品書（速報）の取込と、請求との照合
+function renderDeliveries() {
+  const { deliveries } = store.getState();
+  const have = new Set(deliveries.map((d) => d.deliveryNo));
+  const again = pendingDeliveries.filter((d) => have.has(d.deliveryNo)).length;
+  const dates = pendingDeliveries.map((d) => d.date).sort();
+  $('#delivery-results').innerHTML = pendingDeliveries.length
+    ? `<div class="card summary"><p>納品書 <b>${pendingDeliveries.length}件</b>（${esc(dates[0])}〜${esc(dates.at(-1))}、${fmt(
+        pendingDeliveries.reduce((s, d) => s + d.lines.length, 0),
+      )}明細）を読み込みました${again ? `：うち${again}件は取込済み（新しい内容で置き換えます）` : ''}</p>
+      <div class="row end"><button class="btn" data-dl-cancel>取り消し</button><button class="btn primary" data-dl-save>保存する</button></div></div>`
+    : '';
+  if (!deliveries.length) {
+    $('#delivery-match').innerHTML = '';
+    return;
+  }
+  const { match: m } = derived();
+  const diff = m.onlyDelivery.length + m.onlyInvoice.length;
+  const open = $('#delivery-diff')?.open;
+  const row = (l, customer, del) => `<li><div>${esc(customer)} <small class="muted">${esc(l.date)}</small><br>${esc(l.name)} ×${l.qty}${esc(l.unit || '')} ${yen(l.amount)}</div>${
+    del ? `<button class="btn small" data-dl-del="${esc(l.deliveryNo)}">納品書を削除</button>` : ''
+  }</li>`;
+  $('#delivery-match').innerHTML = `<div class="card"><h2>納品書（速報）と請求の照合</h2>
+    <p class="reconcile ${diff ? 'ng' : 'ok'}">${diff ? `⚠ 合わない明細が${diff}件あります` : '✓ 請求が済んだ分はすべて一致しています'}（一致 ${fmt(m.matched) || 0}件、請求待ちの速報 ${fmt(m.provisional.length) || 0}件）</p>
+    ${
+      diff
+        ? `<details id="delivery-diff" ${open ? 'open' : ''}><summary>合わない明細を見る</summary>
+      ${m.onlyDelivery.length ? `<h3 class="sec">納品書にあって請求にない <small>${m.onlyDelivery.length}件・売上には数えていません</small></h3><ul class="simple">${m.onlyDelivery.map((l) => row(l, l.customer, true)).join('')}</ul>` : ''}
+      ${m.onlyInvoice.length ? `<h3 class="sec">請求にあって納品書にない <small>${m.onlyInvoice.length}件・売上に数えています</small></h3><ul class="simple">${m.onlyInvoice.map((l) => row(l, store.getState().invoices[l.invoiceNo]?.customer)).join('')}</ul>` : ''}
+    </details>`
+        : ''
+    }</div>`;
+}
+$('#import-sell').addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  try {
+    if ('dlCancel' in b.dataset) pendingDeliveries = [];
+    else if ('dlSave' in b.dataset) {
+      b.disabled = true;
+      await store.saveDeliveries(pendingDeliveries);
+      pendingDeliveries = [];
+    } else if (b.dataset.dlDel) {
+      if (!confirm(`納品書 ${b.dataset.dlDel} の取込を削除しますか？（タノムの納品書は消えません）`)) return;
+      await store.deleteDelivery(b.dataset.dlDel);
+    } else return;
+    render();
+  } catch (err) {
+    b.disabled = false;
     fail(err);
   }
 });
@@ -503,30 +585,6 @@ $('#invoice-list').addEventListener('click', (e) => {
   }
 });
 
-// ---------- 今月 ----------
-// 売上の速報（納品書CSV）と仕入の取込ができるまでは、確認待ちだけを出す
-function renderMonth() {
-  const s = store.getState();
-  const unreg = s.ready.products ? unregisteredGroups().length : 0;
-  const review = s.products.filter((p) => p.needsReview).length;
-  const item = (label, count, goto) =>
-    `<li><span>${label}</span>${
-      count ? `<button class="link todo" data-goto="${goto}">${fmt(count)}件 ›</button>` : '<span class="ok-text">0件</span>'
-    }</li>`;
-  $('#month').innerHTML = `
-    <div class="card">
-      <h2>売上と仕入の進み具合</h2>
-      <p class="muted">準備中です。納品書の取込ができるようになると、今月の売上と仕入の累計をここに表示します。</p>
-    </div>
-    <div class="card">
-      <h2>確認待ち</h2>
-      <ul class="checks">
-        ${item('未登録の商品', unreg, 'admin:products')}
-        ${item('区分が要確認の商品', review, 'admin:review')}
-      </ul>
-    </div>`;
-}
-
 // ---------- 分析（月別の集計） ----------
 $('#metric-seg').addEventListener('click', (e) => setSeg(e, 'metric'));
 $('#mode-seg').addEventListener('click', (e) => setSeg(e, 'mode'));
@@ -585,6 +643,8 @@ function renderFySelect() {
 }
 
 function renderReport() {
+  if (!ui.drill) renderAnalysis();
+  $('#analysis').hidden = !!ui.drill;
   const lines = store.getState().lines;
   renderFySelect();
 
@@ -846,6 +906,17 @@ const customerTypes = () => Object.fromEntries(Object.entries(store.getState().c
 // ---------- 商品 ----------
 const unregisteredGroups = () => unregisteredOf(store.getState().lines);
 
+function filteredProducts() {
+  const raw = ($('#product-search').value || '').trim();
+  const q = nameKey(raw);
+  return store
+    .getState()
+    .products.filter((p) => productView.filter !== 'review' || p.needsReview)
+    .filter((p) => !productView.kind || labelOf(p) === productView.kind)
+    .filter((p) => !q || (p.keys || []).some((k) => k.includes(q)) || nameKey(p.name).includes(q) || p.code === raw)
+    .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+}
+
 function renderProducts() {
   const groups = store.getState().ready.products ? unregisteredGroups() : [];
   document.querySelectorAll('.unreg-badge').forEach((badge) => {
@@ -871,11 +942,7 @@ function renderProducts() {
   const all = store.getState().products;
   const reviewCount = all.filter((p) => p.needsReview).length;
   $('#review-count').textContent = reviewCount ? reviewCount : '';
-  const products = all
-    .filter((p) => productView.filter !== 'review' || p.needsReview)
-    .filter((p) => !productView.kind || labelOf(p) === productView.kind)
-    .filter((p) => !q || (p.keys || []).some((k) => k.includes(q)) || nameKey(p.name).includes(q) || p.code === raw)
-    .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+  const products = filteredProducts();
   const filtered = q || productView.filter !== 'all' || productView.kind;
   $('#product-count').textContent = filtered ? `${products.length}件該当 ／ 全${all.length}件` : `全${all.length}件`;
 
@@ -893,9 +960,11 @@ function renderProducts() {
         </div>`
       : '';
   $('#product-list').innerHTML = products.length
-    ? `${pager}<ul class="simple">${pageItems
+    ? `${
+        productView.filter === 'review' ? `<button class="btn small" data-review-all="${products.length}">この${products.length}件をまとめて確認済みにする</button>` : ''
+      }${pager}<ul class="simple">${pageItems
         .map(
-          (p) => `<li><div>${p.needsReview ? '<span class="chip warn">要確認</span> ' : ''}${esc(p.name)}<br><small class="muted">${p.volumeMl}ml ／ ${esc(labelOf(p))}${
+          (p) => `<li><div>${p.needsReview ? '<span class="chip warn">要確認</span> ' : ''}${esc(p.name)}<br><small class="muted">${p.volumeMl}ml ／ ${esc(labelOf(p))}${p.style ? `（${esc(p.style)}）` : ''}${
             categoryFor(p) ? ` ／ ${esc(categoryFor(p))}` : ''
           }${p.caseSize ? ` ／ 入数${p.caseSize}` : ''}${p.code ? ` ／ ${esc(p.code)}` : ''}${
             p.unitPrice != null ? ` ／ 単価¥${fmt(p.unitPrice) || 0}/${esc(p.priceUnit || '本')}` : ''
@@ -935,6 +1004,11 @@ function setProductFilter(v) {
   $('#product-filter').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === v));
 }
 $('#product-list').addEventListener('click', (e) => {
+  if (e.target.closest('[data-review-all]')) {
+    const ids = filteredProducts().map((p) => p.id);
+    if (confirm(`表示中の条件に合う${ids.length}件の容量・品目が正しいものとして、「要確認」を外しますか？`)) store.markReviewed(ids).catch(fail);
+    return;
+  }
   const dir = e.target.closest('[data-page]')?.dataset.page;
   if (!dir) return;
   productView.page += dir === 'next' ? 1 : -1;
@@ -959,10 +1033,12 @@ $('#tab-products').addEventListener('click', (e) => {
 const dlg = $('#product-dialog');
 const form = $('#product-form');
 form.group.innerHTML = GROUPS.map((k) => `<option>${k}</option>`).join('');
+form.elements.style.innerHTML = '<option value="">未設定</option>' + STYLES.map((k) => `<option>${k}</option>`).join('');
 form.kind.innerHTML = LIQUOR_KINDS.map((k) => `<option>${k}</option>`).join('');
 const updateCategory = () => {
   const liquor = form.group.value === '酒類';
   $('#pd-kind').hidden = !liquor;
+  $('#pd-style').hidden = !liquor;
   const cat = categoryFor({ group: form.group.value, kind: form.kind.value, volumeMl: form.volumeMl.value });
   $('#pd-category').textContent = cat || '入らない（売上の「種類」の表にだけ入ります）';
 };
@@ -984,6 +1060,7 @@ function openProductDialog(ctx) {
   form.group.value = p ? groupOf(p) : g.group;
   form.kind.value = (p ? labelOf(p) : g.kind) || '果実酒';
   if (!LIQUOR_KINDS.includes(form.kind.value)) form.kind.value = '果実酒';
+  form.elements.style.value = p?.style || '';
   updateCategory();
   $('#pd-price').textContent =
     p?.unitPrice != null ? `タノム登録単価（参考）：¥${fmt(p.unitPrice) || 0}/${p.priceUnit || '本'}` : '';
@@ -1029,6 +1106,8 @@ dlg.addEventListener('close', () => {
       caseSize: Number(form.caseSize.value) || null,
       group: form.group.value,
       kind: form.group.value === '酒類' ? form.kind.value : null,
+      style: form.group.value === '酒類' ? form.elements.style.value || null : null,
+      styleManual: !!product?.styleManual || form.elements.style.value !== (product?.style || ''),
       keys: [...keys],
       source: product?.source || 'manual',
       needsReview: false,
@@ -1159,10 +1238,11 @@ $('#product-csv-input').addEventListener('change', async (e) => {
   const box = $('#product-csv-preview');
   if (!f) return;
   try {
-    const text = await f.text();
-    if (!isTanomuProductCsv(text)) throw new Error('タノムの商品CSVとして読み取れませんでした（請求CSVは「取込」へ）');
-    const items = parseTanomuProductCsv(text);
-    productPlan = planMasterUpdate(items, store.getState().products);
+    const text = await readCsvText(f);
+    const infomart = isInfomartProductCsv(text);
+    if (!infomart && !isTanomuProductCsv(text)) throw new Error('タノム・インフォマートの商品CSVとして読み取れませんでした（請求CSVは「取込」へ）');
+    const items = infomart ? parseInfomartProductCsv(text) : parseTanomuProductCsv(text);
+    productPlan = (infomart ? planInfomartProducts : planMasterUpdate)(items, store.getState().products);
     const pl = productPlan;
     box.innerHTML = `
       <div class="csv-plan">
@@ -1173,6 +1253,7 @@ $('#product-csv-input').addEventListener('change', async (e) => {
           }）</li>
           <li>新しく追加：<b>${pl.creates.length}件</b>（うち要確認 ${pl.reviewNew}件）</li>
           <li>変更なし：${pl.unchanged}件</li>
+          ${pl.styled ? `<li>ワインのタイプを付ける・変える：${pl.styled}件</li>` : ''}
           ${
             pl.renamed.length
               ? `<li>タノムで商品名が変わった商品：${pl.renamed.length}件（新しい商品にせず、今の商品に名前を追加します）</li>`
@@ -1268,15 +1349,22 @@ function render() {
   const s = store.getState().store;
   if (s) $('#store-name').textContent = s.name;
   const active = document.querySelector('.tab.active')?.id;
-  renderPending();
-  renderInvoiceList();
-  if (active === 'tab-month') renderMonth();
+  const waiting = derived().waiting.length;
+  $('#buy-badge').hidden = !waiting;
+  $('#buy-badge').textContent = waiting;
+  if (active === 'tab-import') {
+    renderPending();
+    renderDeliveries();
+    renderInvoiceList();
+    renderPurchases();
+  }
   if (active === 'tab-analysis') renderReport();
   if (active === 'tab-tax') {
     renderFySelect();
     renderOfficial(store.getState().lines);
   }
   renderProducts();
+  if (active === 'tab-month') renderMonth(); // 未登録の件数を使うので商品のあと
   if (active === 'tab-admin') {
     renderSettings();
     if (!renderInvites.done) {

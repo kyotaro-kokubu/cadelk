@@ -110,6 +110,14 @@ service cloud.firestore {
       match /customers/{cid} {
         allow read, write: if isMember(sid);
       }
+      // タノムの納品書（売上の速報）
+      match /deliveries/{did} {
+        allow read, write: if isMember(sid);
+      }
+      // 仕入の納品書・請求書
+      match /purchases/{pid} {
+        allow read, write: if isMember(sid);
+      }
     }
   }
 }

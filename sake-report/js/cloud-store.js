@@ -19,7 +19,7 @@ export const SEED_VERSION = 1;
 let storeId = null;
 let user = null;
 let unsub = [];
-const cache = { products: [], invoices: {}, lines: [], customers: {}, store: null, ready: { products: false, invoices: false } };
+const cache = { products: [], invoices: {}, lines: [], customers: {}, deliveries: [], purchases: [], store: null, ready: { products: false, invoices: false } };
 let keyIndex = new Map();
 let codeIndex = new Map();
 let looseIndex = new Map();
@@ -57,6 +57,14 @@ export function start(sid, currentUser, onChange) {
       cache.customers = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
       notify('customers');
     }),
+    onSnapshot(collection(db, 'stores', sid, 'deliveries'), (snap) => {
+      cache.deliveries = snap.docs.map((d) => d.data());
+      notify('deliveries');
+    }, console.warn),
+    onSnapshot(collection(db, 'stores', sid, 'purchases'), (snap) => {
+      cache.purchases = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+      notify('purchases');
+    }, console.warn),
   );
 }
 
@@ -67,6 +75,8 @@ export function stop() {
   cache.invoices = {};
   cache.lines = [];
   cache.customers = {};
+  cache.deliveries = [];
+  cache.purchases = [];
   cache.store = null;
   cache.ready = { products: false, invoices: false };
   rebuildIndex();
@@ -180,13 +190,39 @@ export function saveInvoice(inv) {
 
 export const deleteInvoice = (no) => deleteDoc(doc(db, 'stores', storeId, 'invoices', no));
 
+// ---- 納品書（速報）・仕入 ----
+async function saveAll(name, docs, onProgress) {
+  const CHUNK = 200;
+  for (let i = 0; i < docs.length; i += CHUNK) {
+    const b = writeBatch(db);
+    for (const [id, data] of docs.slice(i, i + CHUNK)) b.set(doc(db, 'stores', storeId, name, id), { ...data, updatedAt: new Date().toISOString(), updatedBy: user.uid });
+    await b.commit();
+    onProgress?.(Math.min(i + CHUNK, docs.length), docs.length);
+  }
+}
+// 同じ納品番号は、あとから取り込んだ内容で置き換える
+export const saveDeliveries = (list, onProgress) => saveAll('deliveries', list.map((d) => [d.deliveryNo.replace(/\//g, '-'), d]), onProgress);
+export const deleteDelivery = (no) => deleteDoc(doc(db, 'stores', storeId, 'deliveries', no.replace(/\//g, '-')));
+export const savePurchases = (list) => saveAll('purchases', list.map(({ id, ...p }) => [id, p]));
+export const deletePurchase = (id) => deleteDoc(doc(db, 'stores', storeId, 'purchases', id));
+
+// 要確認の商品をまとめて確認済みにする
+export async function markReviewed(ids) {
+  const CHUNK = 200;
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const b = writeBatch(db);
+    for (const id of ids.slice(i, i + CHUNK)) b.update(doc(productsCol(), id), { needsReview: false, updatedAt: serverTimestamp(), updatedBy: user.uid });
+    await b.commit();
+  }
+}
+
 // ---- バックアップ ----
 export function exportJson() {
   const invoices = Object.values(cache.invoices).map((i) => ({
     ...i,
     lines: cache.lines.filter((l) => l.invoiceNo === i.invoiceNo),
   }));
-  return JSON.stringify({ storeName: cache.store?.name, products: cache.products, customers: cache.customers, invoices }, null, 2);
+  return JSON.stringify({ storeName: cache.store?.name, products: cache.products, customers: cache.customers, invoices, deliveries: cache.deliveries, purchases: cache.purchases }, null, 2);
 }
 
 // 端末内（旧バージョン）のデータやバックアップをクラウドへ取り込む
@@ -204,6 +240,8 @@ export async function importData(data, onProgress) {
     await saveInvoice(inv);
     onProgress?.(++done, invoices.length);
   }
+  if (data.deliveries?.length) await saveDeliveries(data.deliveries);
+  if (data.purchases?.length) await savePurchases(data.purchases);
   // 手で登録した商品（タノム由来でないもの）だけ追加
   for (const p of data.products || []) {
     if (p.tanomuId || p.source === 'tanomu') continue;
