@@ -8,8 +8,13 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="販売数量" />
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="icon" href="icon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="icon-180.png" />
+    <meta property="og:title" content="Ca' del K 販売数量集計" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://cadelk-sake-report.web.app/" />
+    <meta property="og:image" content="https://cadelk-sake-report.web.app/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="icon.svg?v=23" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icon-180.png?v=23" />
     <link rel="stylesheet" href="style.css" />
     <title>販売数量集計</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -39,7 +44,7 @@
     <!-- ログイン -->
     <section id="screen-login" class="screen">
       <div class="card narrow login">
-        <img src="icon.svg" alt="" width="72" height="72" />
+        <img src="icon.svg?v=23" alt="" width="72" height="72" />
         <h2>Ca' del K 販売数量集計</h2>
         <p class="muted">タノムの請求書から、酒類販売数量報告書の月別集計を作ります。</p>
         <button class="btn primary wide" id="google-login">Googleでログイン</button>
