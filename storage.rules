@@ -2,6 +2,8 @@ rules_version = '2';
 
 // 仕入の書類の原本（PDF・写真）。店舗のメンバーだけが読める。
 // 名前は中身のハッシュなので、同じ名前で上書きはできない（付け直しは別のファイルとして増える）。アプリからは消せない。
+// メンバーかどうかは Firestore を見る。そのため Storage のサービスアカウントに roles/firebaserules.firestoreServiceAgent が要る
+// （ルールの中身が変わったときに firebase deploy が付ける。--non-interactive では付かないので --force を使う）。
 service firebase.storage {
   match /b/{bucket}/o {
     function isMember(sid) {

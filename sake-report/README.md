@@ -86,7 +86,8 @@ cd /Users/kokubunkyoutarou/Development/ca.del.k && npm run test:rules
 - 保存済みと同じ書類・確認待ちにある書類で原本がまだないものには、取込のときに原本だけ付ける（あとから原本を入れ直すとき用）
 - 「保存済みの仕入」から1件ずつ開け、期間を選んでZIP（月のフォルダ・`日付_仕入先_種類_伝票番号` の名前・一覧.csv）でまとめて取り出せる。ZIP はブラウザで作るので、バケットに CORS の設定（`cors.json`）が要る
 - Blaze プランが要る（米国リージョンのバケットなら 5GB まで無料）。公開は `npx firebase deploy --only hosting,storage --project cadelk-sake-report`
-- CORS（初回だけ）：`cors.json` を Cloud Storage の JSON API（`PATCH https://storage.googleapis.com/storage/v1/b/{バケット}?fields=cors`）で設定する。`gsutil cors set cors.json gs://{バケット}` でもよい
+- メンバーかどうかを Firestore で見るため、Storage のサービスアカウント（`service-{プロジェクト番号}@gcp-sa-firebasestorage.iam.gserviceaccount.com`）に `roles/firebaserules.firestoreServiceAgent` が要る。`firebase deploy` はルールの中身が変わったときだけ付けるか聞く（`--non-interactive` では付かず、原本の保存が「権限がありません」になる）。付いていなければ Cloud Shell で `gcloud projects add-iam-policy-binding {プロジェクト} --member=serviceAccount:{上のアカウント} --role=roles/firebaserules.firestoreServiceAgent`
+- CORS（初回だけ。設定済み）：Cloud Shell で `cors.json` を作り `gcloud storage buckets update gs://{バケット} --cors-file=cors.json`
 
 ### 自動の取込（ブラウザ操作）
 
