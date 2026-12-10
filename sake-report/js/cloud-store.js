@@ -111,6 +111,7 @@ function rebuildIndex() {
 }
 
 export const getState = () => cache;
+export const getStoreId = () => storeId;
 
 export function findProduct(line) {
   return (

@@ -38,6 +38,8 @@ export function normalizePurchase(d, i = 0) {
     net: n(d.net), tax: n(d.tax), total: n(d.total), lines, file: String(d.file || ''), note: String(d.note || ''),
     status: d.status === '確定' ? '確定' : '確認待ち',
   };
+  // 原本（アプリに保存したPDF・写真）。読み取り結果のJSONからは来ない。手で直したときに消さないよう引き継ぐ
+  if (d.original?.path) p.original = d.original;
   return { id: d.id || purchaseId(p), ...p };
 }
 
@@ -71,16 +73,16 @@ export function planImport(list, existing, auto) {
     const no = slipKey(p.slipNo);
     const dup = all.find((x) => x.id === p.id) || (no && same.find((x) => slipKey(x.slipNo) === no));
     if (dup?.status === '確定') {
-      skipped.push({ p, reasons: [dup.net === p.net && dup.total === p.total ? '保存済みの書類と同じ' : '同じ番号の保存済みの書類と金額が違う（内容を確認してください）'] });
+      skipped.push({ p, dup, reasons: [dup.net === p.net && dup.total === p.total ? '保存済みの書類と同じ' : '同じ番号の保存済みの書類と金額が違う（内容を確認してください）'] });
       continue;
     }
     // 自動のときは、確認待ちの書類（人が直している途中かもしれない）を上書きしない
     if (dup && auto) {
-      waiting.push({ p: dup, reasons: ['すでに確認待ちにある'], kept: true });
+      waiting.push({ p: dup, src: p, reasons: ['すでに確認待ちにある'], kept: true });
       continue;
     }
     const reasons = auto ? holdReasons(p, all, same, no) : [];
-    const doc = { ...p, id: dup?.id || p.id, status: auto && !reasons.length ? '確定' : '確認待ち', autoSaved: auto && !reasons.length };
+    const doc = { ...p, ...(dup?.original && !p.original ? { original: dup.original } : {}), id: dup?.id || p.id, status: auto && !reasons.length ? '確定' : '確認待ち', autoSaved: auto && !reasons.length };
     if (doc.autoSaved) save.push({ p: doc, reasons });
     else waiting.push({ p: doc, reasons });
     if (dup) all.splice(all.indexOf(dup), 1);
@@ -150,4 +152,49 @@ export function effectivePurchases(purchases) {
       diffs.push({ kind: '請求書にない納品書', supplier: v.p.supplier, slipNo: v.p.slipNo, date: v.p.date, note: v.sum, invoice: null });
   }
   return { items, diffs, matched };
+}
+
+// ---- 原本のダウンロード ----
+const safe = (s) => String(s || '').normalize('NFKC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim();
+// 原本の拡張子（中身の種類かファイル名から）
+export function originalExt(name, type) {
+  const fromName = /\.([a-z0-9]{2,5})$/i.exec(name || '')?.[1]?.toLowerCase();
+  const byType = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic', 'image/heif': 'heif', 'image/webp': 'webp' }[type];
+  const ext = byType || fromName;
+  return ['pdf', 'jpg', 'jpeg', 'png', 'heic', 'heif', 'webp'].includes(ext) ? ext : '';
+}
+// ダウンロードしたときの名前：日付_仕入先_種類_伝票番号.拡張子
+export function originalFileName(p, ext = p.original?.ext || originalExt(p.original?.name, p.original?.type) || 'pdf') {
+  return [p.date.replaceAll('/', '-'), safe(p.supplier), p.docType, p.slipNo && safe(p.slipNo)].filter(Boolean).join('_') + '.' + ext;
+}
+// まとめてダウンロードの期間（年と月。新しい順）
+export function downloadPeriods(purchases) {
+  const months = [...new Set(purchases.filter((p) => p.status === '確定').map((p) => p.date.slice(0, 7)))].sort().reverse();
+  const out = [];
+  for (const m of months) {
+    const y = m.slice(0, 4);
+    if (!out.some((x) => x.key === y)) out.push({ key: y, label: `${y}年（1〜12月）` });
+    out.push({ key: m, label: `${y}年${Number(m.slice(5))}月` });
+  }
+  return out;
+}
+// 期間の確定した書類と、ZIPの中の名前（月のフォルダ。同じ名前は番号を付けて分ける）
+export function downloadPlan(purchases, key) {
+  const list = purchases.filter((p) => p.status === '確定' && (p.date.startsWith(key + '/') || p.date.slice(0, 7) === key)).sort((a, b) => a.date.localeCompare(b.date) || a.supplier.localeCompare(b.supplier, 'ja'));
+  const used = new Set();
+  return list.map((p) => {
+    if (!p.original?.path) return { p, path: '' };
+    const base = `${p.date.slice(0, 7).replace('/', '-')}/${originalFileName(p)}`;
+    let name = base;
+    for (let i = 2; used.has(name); i++) name = base.replace(/(\.[a-z0-9]+)$/, `(${i})$1`);
+    used.add(name);
+    return { p, path: name };
+  });
+}
+// 一覧表（Excelで開けるよう BOM 付きの CSV）
+export function downloadCsv(plan) {
+  const cell = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replaceAll('"', '""')}"` : String(v));
+  const rows = [['日付', '仕入先', '書類', '伝票番号', '税抜', '消費税', '合計', '原本']];
+  for (const { p, path } of plan) rows.push([p.date, p.supplier, p.docType, p.slipNo, p.net, p.tax, p.total, path || '（原本なし）']);
+  return '\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }

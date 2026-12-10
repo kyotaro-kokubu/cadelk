@@ -1,0 +1,20 @@
+rules_version = '2';
+
+// 仕入の書類の原本（PDF・写真）。店舗のメンバーだけが読める。
+// 名前は中身のハッシュなので、同じ名前で上書きはできない（付け直しは別のファイルとして増える）。アプリからは消せない。
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isMember(sid) {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/stores/$(sid)/members/$(request.auth.uid));
+    }
+    match /stores/{sid}/originals/{name} {
+      allow read: if isMember(sid);
+      allow create: if isMember(sid)
+        && resource == null
+        && name.matches('[0-9a-f]{64}[.](pdf|jpg|jpeg|png|heic|heif|webp)')
+        && request.resource.size < 20 * 1024 * 1024
+        && request.resource.contentType.matches('application/pdf|image/.+');
+    }
+  }
+}

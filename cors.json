@@ -1,0 +1,7 @@
+[
+  {
+    "origin": ["https://cadelk-sake-report.web.app", "https://cadelk-sake-report.firebaseapp.com", "http://localhost:8765"],
+    "method": ["GET"],
+    "maxAgeSeconds": 3600
+  }
+]

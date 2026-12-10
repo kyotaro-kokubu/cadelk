@@ -32,7 +32,7 @@ cd /Users/kokubunkyoutarou/Development/ca.del.k && npm install
 エミュレータ（要Java: `brew install openjdk@21`）:
 
 ```bash
-cd /Users/kokubunkyoutarou/Development/ca.del.k && JAVA_HOME=/opt/homebrew/opt/openjdk@21 npx firebase emulators:start --only auth,firestore --project demo-cadelk
+cd /Users/kokubunkyoutarou/Development/ca.del.k && JAVA_HOME=/opt/homebrew/opt/openjdk@21 npx firebase emulators:start --only auth,firestore,storage --project demo-cadelk
 ```
 
 別ターミナルで `python3 -m http.server 8765` を実行し、http://localhost:8765/sake-report/?emu を開く（`?emu` でエミュレータに接続）。
@@ -63,6 +63,7 @@ cd /Users/kokubunkyoutarou/Development/ca.del.k && npm run test:rules
 | `js/deliveries.js` | タノムの納品書CSV（速報）と請求の照合 |
 | `js/purchases.js` | 仕入の読み取り結果、検算、自動保存の判定、納品書と請求書の照合 |
 | `js/style.js`・`js/mix.js` | ワインのタイプ（タノムのカテゴリ。なければ商品名から推測）・造り・国、打ち分けと在庫の集計。在庫は商品CSVを取り込んだ日ごとに `stocks/{日付}` に残す |
+| `js/originals.js`・`js/zip.js` | 仕入の原本（Firebase Storage）の保存・表示、まとめてダウンロードのZIP |
 | `js/progress.js` | 今月の累計と同じ時点の比較 |
 | `js/derived.js`・`js/view-*.js` | 計算結果のまとめと、今月・分析・仕入の画面 |
 
@@ -77,11 +78,22 @@ cd /Users/kokubunkyoutarou/Development/ca.del.k && npm run test:rules
   "lines": [ { "name": "赤ワインA 2023", "qty": 6, "unitPrice": 2000, "amount": 12000 } ] } ] }
 ```
 
+`file` は原本のファイル名。取り込む前に「原本（PDF・写真）を選ぶ」（`#purchase-originals`）で原本を選んでおくと、`file` と同じ名前のファイルを原本として保存する（1つのファイルに書類が複数あれば、同じ原本を付ける）。
+
+### 原本（Firebase Storage）
+
+- 置き場所は `stores/{店舗}/originals/{SHA-256}.{拡張子}`。書類には `original`（path・元の名前・種類・大きさ・ハッシュ）を残す。ルールは `storage.rules`：メンバーだけ読める・置ける、上書きと削除はできない（付け直すと別のファイルとして増え、書類の `original` だけ変わる）。PDFか画像で20MB未満
+- 保存済みと同じ書類・確認待ちにある書類で原本がまだないものには、取込のときに原本だけ付ける（あとから原本を入れ直すとき用）
+- 「保存済みの仕入」から1件ずつ開け、期間を選んでZIP（月のフォルダ・`日付_仕入先_種類_伝票番号` の名前・一覧.csv）でまとめて取り出せる。ZIP はブラウザで作るので、バケットに CORS の設定（`cors.json`）が要る
+- Blaze プランが要る（米国リージョンのバケットなら 5GB まで無料）。公開は `npx firebase deploy --only hosting,storage --project cadelk-sake-report`
+- CORS（初回だけ）：`cors.json` を Cloud Storage の JSON API（`PATCH https://storage.googleapis.com/storage/v1/b/{バケット}?fields=cors`）で設定する。`gsutil cors set cors.json gs://{バケット}` でもよい
+
 ### 自動の取込（ブラウザ操作）
 
 1. 「取込」→「仕入」を開き、`#purchase-auto`（問題のない書類は自動で保存する。既定はオフ）にチェックを入れる
-2. `#purchase-paste` に JSON を入れて `#purchase-paste-ok` を押す
-3. `#purchase-message` の `data-state` が `working` から `done`（失敗があれば `error`）になるのを待ち、本文を読む。件数は `data-saved`・`data-waiting`・`data-skipped`、理由は本文の各行
+2. 原本を `#purchase-originals` に渡す（file_upload。JSON の `file` と同じ名前のファイル）
+3. `#purchase-paste` に JSON を入れて `#purchase-paste-ok` を押す
+4. `#purchase-message` の `data-state` が `working` から `done`（失敗があれば `error`）になるのを待ち、本文を読む。件数は `data-saved`・`data-waiting`・`data-skipped`・`data-originals`（原本を付けた数）、理由は本文の各行
 
 自動で保存するのは次をすべて満たす書類だけ（`planImport`）。ほかは「確認待ち」に残る。
 

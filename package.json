@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "emulators": "firebase emulators:start --only auth,firestore --project demo-cadelk",
+    "emulators": "firebase emulators:start --only auth,firestore,storage --project demo-cadelk",
     "test": "node --test tests/logic.test.mjs",
-    "test:rules": "node --test tests/rules.test.mjs"
+    "test:rules": "node --test --test-concurrency=1 tests/rules.test.mjs tests/storage-rules.test.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4",

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { parseInfomartCsv, isInfomartCsv, parseInfomartProductCsv, planInfomartProducts } from '../sake-report/js/infomart.js';
 import { parseTanomuDeliveryCsv, isTanomuDeliveryCsv, matchDeliveries } from '../sake-report/js/deliveries.js';
 import { parseTanomuCsv } from '../sake-report/js/csv-parser.js';
-import { parsePurchaseJson, checkPurchase, effectivePurchases, planImport } from '../sake-report/js/purchases.js';
+import { parsePurchaseJson, checkPurchase, effectivePurchases, planImport, normalizePurchase, originalFileName, downloadPeriods, downloadPlan, downloadCsv } from '../sake-report/js/purchases.js';
+import { makeZip, crc32 } from '../sake-report/js/zip.js';
 import { monthProgress, addMonths } from '../sake-report/js/progress.js';
 import { styleFromCategories, typeOfStyle, guessStyle, countryOf, makesOf } from '../sake-report/js/style.js';
 import { parseTanomuProductCsv, planMasterUpdate, stockOf } from '../sake-report/js/product-csv.js';
@@ -207,4 +208,51 @@ test('在庫：商品CSVから残し、売上と並べ、動いていない商�
   assert.deepEqual([b.types.赤, b.types.白], [{ sales: 2000, bottles: 2, stock: 6, value: 6000 }, { sales: 0, bottles: 0, stock: 3, value: 6000 }]);
   assert.equal(b.all.stock, 9);
   assert.deepEqual(b.idle.map((x) => [x.name, x.sale, x.last]), [['白B', '特価品', '2026/06/05']]);
+});
+
+test('原本：手で直しても原本は残り、再取込でも消えない。保存済みと同じ書類は原本を付ける先として返す', () => {
+  const original = { path: 'stores/s/originals/' + 'a'.repeat(64) + '.pdf', name: 'a.pdf', ext: 'pdf' };
+  const saved = normalizePurchase({ supplier: '甲', docType: '請求書', date: '2026/11/30', slipNo: '1', net: 100, tax: 10, total: 110, status: '確定', original });
+  assert.deepEqual(normalizePurchase({ ...saved, net: 200 }).original, original);
+  const again = parsePurchaseJson(JSON.stringify([{ supplier: '甲', docType: '請求書', date: '2026/11/30', slipNo: '1', net: 100, tax: 10, total: 110, file: 'a.pdf' }]));
+  const plan = planImport(again, [saved], true);
+  assert.equal(plan.skipped[0].dup, saved);
+  const waiting = { ...saved, status: '確認待ち' };
+  assert.deepEqual(planImport(again, [waiting], false).waiting[0].p.original, original);
+  assert.equal(planImport(again, [waiting], true).waiting[0].src.file, 'a.pdf');
+});
+
+test('原本のダウンロード：名前、期間、同じ名前の番号、一覧表', () => {
+  const base = { supplier: 'A/B 商店', docType: '請求書', slipNo: '12', status: '確定', net: 1000, tax: 100, total: 1100, lines: [] };
+  const o = (x) => ({ path: 'p' + x, ext: 'jpg' });
+  const list = [
+    { ...base, date: '2026/11/30', original: o(1) },
+    { ...base, date: '2026/11/30', original: o(2) },
+    { ...base, date: '2026/10/31', supplier: '乙,"丙"', slipNo: '' },
+    { ...base, date: '2025/12/31', original: o(3) },
+    { ...base, date: '2026/11/01', status: '確認待ち', original: o(4) },
+  ];
+  assert.equal(originalFileName(list[0]), '2026-11-30_A_B 商店_請求書_12.jpg');
+  assert.deepEqual(downloadPeriods(list).map((x) => x.key), ['2026', '2026/11', '2026/10', '2025', '2025/12']);
+  const plan = downloadPlan(list, '2026');
+  assert.deepEqual(plan.map((x) => x.path), ['', '2026-11/2026-11-30_A_B 商店_請求書_12.jpg', '2026-11/2026-11-30_A_B 商店_請求書_12(2).jpg']);
+  assert.equal(downloadPlan(list, '2026/11').length, 2);
+  const csv = downloadCsv(plan);
+  assert.ok(csv.startsWith('﻿日付,仕入先,書類,伝票番号,税抜,消費税,合計,原本\r\n2026/10/31,"乙,""丙""",請求書,,1000,100,1100,（原本なし）\r\n'));
+});
+
+test('ZIP：中身・名前（UTF-8）・CRC を読める', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync, readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+  const enc = new TextEncoder();
+  const blob = makeZip([{ name: '2026-11/請求書.pdf', data: enc.encode('%PDF-1.4 test') }, { name: '一覧.csv', data: enc.encode('a,b\r\n') }]);
+  const dir = mkdtempSync(join(tmpdir(), 'zip-'));
+  writeFileSync(join(dir, 't.zip'), Buffer.from(await blob.arrayBuffer()));
+  // CRC の検査と展開（名前の UTF-8 の印を読む Python の zipfile で）
+  execFileSync('python3', ['-I', '-c', 'import sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;z.extractall(sys.argv[2])', join(dir, 't.zip'), join(dir, 'out')]);
+  assert.equal(readFileSync(join(dir, 'out', '2026-11', '請求書.pdf'), 'utf8'), '%PDF-1.4 test');
+  assert.equal(readFileSync(join(dir, 'out', '一覧.csv'), 'utf8'), 'a,b\r\n');
 });

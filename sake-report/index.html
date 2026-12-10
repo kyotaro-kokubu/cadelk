@@ -174,7 +174,7 @@
         <section id="import-buy" hidden>
           <div class="card">
             <h2>仕入を取り込む</h2>
-            <p class="muted">納品書・請求書を読み取った結果（JSON）をファイルで選ぶか、貼り付けると「確認待ち」に入ります。合計額を確認して保存すると「今月」に数えます。</p>
+            <p class="muted">納品書・請求書を読み取った結果（JSON）をファイルで選ぶか、貼り付けると「確認待ち」に入ります。合計額を確認して保存すると「今月」に数えます。先に原本も選んでおくと、JSON の file と同じ名前のファイルを原本として一緒に保存します。</p>
             <div class="row">
               <label class="btn primary file">
                 読み取り結果を選ぶ
@@ -182,6 +182,11 @@
               </label>
               <button class="btn" id="purchase-add">手で入力</button>
             </div>
+            <label class="btn small file">
+              原本（PDF・写真）を選ぶ
+              <input id="purchase-originals" type="file" accept="application/pdf,image/*,.pdf,.heic" multiple hidden />
+            </label>
+            <p class="muted" id="purchase-originals-picked"></p>
             <label class="paste">読み取り結果を貼り付ける
               <textarea id="purchase-paste" rows="3" spellcheck="false" autocomplete="off" placeholder='{ "purchases": [ … ] }'></textarea>
             </label>
@@ -190,6 +195,7 @@
             <p class="muted pre" id="purchase-message" role="status"></p>
           </div>
           <div id="purchases"></div>
+          <input id="purchase-original-file" type="file" accept="application/pdf,image/*,.pdf,.heic" hidden />
         </section>
       </section>
 

@@ -1,36 +1,87 @@
-// 「取込」の仕入：読み取り結果の取込・確認・請求書との照合
+// 「取込」の仕入：読み取り結果の取込・確認・請求書との照合・原本
 import * as store from './cloud-store.js';
 import { $, esc, yen, num } from './dom.js';
 import { derived, today } from './derived.js';
-import { USES, checkPurchase, normalizePurchase, parsePurchaseJson, planImport } from './purchases.js';
+import { USES, checkPurchase, normalizePurchase, parsePurchaseJson, planImport, downloadPeriods, downloadPlan, downloadCsv } from './purchases.js';
+import { uploadOriginal, fillOriginalLinks, cachedUrl, originalBytes } from './originals.js';
+import { makeZip } from './zip.js';
 
 const fail = (e) => {
   console.error(e);
   alert('エラー: ' + (e?.message || e));
 };
 const edits = new Map(); // 確認待ちの書類で変えた区分（保存前）: id → { 行番号: 区分 }
+const openBuys = new Set(); // 明細を開いている保存済みの書類
 // 取込の結果。毎晩の自動取込（ブラウザ操作）もこの表示と data-* を読むので、形を変えるときは README も直す
-let result = { state: '', text: '', saved: 0, waiting: 0, skipped: 0 };
+let result = { state: '', text: '', saved: 0, waiting: 0, skipped: 0, originals: 0 };
+let zipMsg = '';
+let zipBusy = false;
 
 function renderResult() {
   const el = $('#purchase-message');
   el.textContent = result.text;
-  for (const k of ['state', 'saved', 'waiting', 'skipped']) el.dataset[k] = result[k];
-  for (const x of [$('#purchase-input'), $('#purchase-paste-ok')]) x.disabled = result.state === 'working';
+  for (const k of ['state', 'saved', 'waiting', 'skipped', 'originals']) el.dataset[k] = result[k];
+  for (const x of [$('#purchase-input'), $('#purchase-paste-ok'), $('#purchase-originals')]) x.disabled = result.state === 'working';
+}
+function renderOriginalsPicked() {
+  const files = [...$('#purchase-originals').files];
+  $('#purchase-originals-picked').textContent = files.length ? `原本 ${files.length}件を選んでいます：${files.map((f) => f.name).join('、')}` : '';
+}
+$('#purchase-originals').addEventListener('change', renderOriginalsPicked);
+
+// 読み取り結果の書類に、一緒に選んだ原本を付ける（JSON の file と同じ名前のファイル）
+// targets: [{ doc, name }]。原本がまだない書類だけ。付けたものを返す
+async function attachOriginals(targets, byName, report) {
+  const out = [];
+  const uploads = new Map();
+  for (const { doc, name } of targets) {
+    if (doc.original?.path || !name) continue;
+    const hits = byName.get(name) || [];
+    if (hits.length !== 1) {
+      report.missing.push(`・${doc.supplier} ${doc.docType} ${doc.date}：${hits.length ? `同じ名前の原本が${hits.length}件あり、どれか決められません` : `原本「${name}」が選ばれていません`}`);
+      continue;
+    }
+    report.used.add(hits[0]);
+    try {
+      if (!uploads.has(hits[0])) uploads.set(hits[0], uploadOriginal(hits[0], doc));
+      out.push({ ...doc, original: await uploads.get(hits[0]) });
+      report.saved.push(`・${doc.supplier} ${doc.docType} ${doc.date}`);
+    } catch (err) {
+      console.error(err);
+      uploads.delete(hits[0]);
+      report.missing.push(`・${doc.supplier} ${doc.docType} ${doc.date}：原本を保存できませんでした（${err.code === 'storage/unauthorized' ? '権限がありません' : err.message}）`);
+    }
+  }
+  return out;
 }
 
 // sources: [{ label, read }]（ファイルか貼り付け）
 async function importPurchases(sources) {
   const auto = $('#purchase-auto').checked;
+  const picked = [...$('#purchase-originals').files];
+  const byName = new Map();
+  for (const f of picked) byName.set(f.name, [...(byName.get(f.name) || []), f]);
   const total = { save: [], waiting: [], skipped: [] };
+  const orig = { saved: [], missing: [], used: new Set() };
   const errors = [];
-  result = { state: 'working', text: '取り込んでいます…', saved: 0, waiting: 0, skipped: 0 };
+  result = { state: 'working', text: '取り込んでいます…', saved: 0, waiting: 0, skipped: 0, originals: 0 };
   renderResult();
   for (const { label, read } of sources) {
     try {
       const list = parsePurchaseJson(await read());
       const plan = planImport(list, await store.fetchPurchases(), auto);
-      await store.savePurchases([...plan.save, ...plan.waiting.filter((x) => !x.kept)].map((x) => x.p));
+      let docs = [...plan.save, ...plan.waiting.filter((x) => !x.kept)].map((x) => x.p);
+      if (picked.length) {
+        // 新しく入れる書類に加えて、すでにある同じ書類で原本がまだないものにも付ける
+        const added = await attachOriginals(docs.map((doc) => ({ doc, name: doc.file })), byName, orig);
+        docs = docs.map((d) => added.find((x) => x.id === d.id) || d);
+        const olds = [
+          ...plan.waiting.filter((x) => x.kept).map((x) => ({ doc: x.p, name: x.src.file })),
+          ...plan.skipped.filter((x) => x.dup && x.dup.net === x.p.net && x.dup.total === x.p.total).map((x) => ({ doc: x.dup, name: x.p.file })),
+        ];
+        docs.push(...(await attachOriginals(olds, byName, orig)));
+      }
+      await store.savePurchases(docs);
       for (const k of Object.keys(total)) total[k].push(...plan[k]);
     } catch (err) {
       console.error(err);
@@ -39,13 +90,21 @@ async function importPurchases(sources) {
   }
   const rows = (list) => list.map(({ p, reasons }) => `・${p.supplier} ${p.docType} ${p.date}${p.slipNo ? ` 伝票 ${p.slipNo}` : ''}${reasons.length ? `：${reasons.join('、')}` : ''}`);
   const { save, waiting, skipped } = total;
+  const unused = picked.filter((f) => !orig.used.has(f));
   const text = [
     ...errors.map((x) => `エラー：${x}`),
     `保存した件数：${save.length}件`, ...rows(save),
     `確認待ちの件数：${waiting.length}件`, ...rows(waiting),
     ...(skipped.length ? [`取り込まなかった件数：${skipped.length}件`, ...rows(skipped)] : []),
+    ...(picked.length ? [`原本を付けた件数：${orig.saved.length}件`, ...orig.saved] : []),
+    ...(orig.missing.length ? [`原本を付けられなかった書類：${orig.missing.length}件`, ...orig.missing] : []),
+    ...(unused.length ? [`使わなかった原本：${unused.map((f) => f.name).join('、')}`] : []),
   ].join('\n');
-  result = { state: errors.length ? 'error' : 'done', text, saved: save.length, waiting: waiting.length, skipped: skipped.length };
+  result = { state: errors.length ? 'error' : 'done', text, saved: save.length, waiting: waiting.length, skipped: skipped.length, originals: orig.saved.length };
+  if (!errors.length) {
+    $('#purchase-originals').value = '';
+    renderOriginalsPicked();
+  }
   renderPurchases();
   return !errors.length;
 }
@@ -62,6 +121,14 @@ $('#purchase-paste-ok').addEventListener('click', async () => {
 });
 
 const useOf = (p, l, i) => edits.get(p.id)?.[i] ?? l.use;
+const md = (d) => String(d || '').slice(5);
+
+// 原本のボタン（見る・付ける）
+function originalButtons(p) {
+  return p.original?.path
+    ? `<a class="btn small" data-orig="${esc(p.original.path)}" href="${esc(cachedUrl(p.original.path) || '#')}" target="_blank" rel="noopener">原本を見る</a><button class="btn small" data-orig-attach>原本を付け直す</button>`
+    : '<button class="btn small" data-orig-attach>原本を付ける</button>';
+}
 
 function waitingCard(p) {
   const errors = checkPurchase(p);
@@ -84,17 +151,39 @@ function waitingCard(p) {
             .join('')}</ul>`
         : ''
     }
+    <div class="row">${originalButtons(p)}</div>
     <div class="row end"><button class="btn small danger" data-buy-del>削除</button><button class="btn" data-buy-edit>直す</button>
     <button class="btn primary" data-buy-ok>${errors.length ? 'このまま保存' : '合計が合っているので保存'}</button></div>
   </div>`;
 }
 
+// 保存済みの書類1件の明細（開いたときだけ描画）
+function buyBody(p) {
+  const lines = p.lines.length
+    ? `<ul class="lines">${p.lines
+        .map(
+          (l) => `<li><div class="ln-name">${esc(l.name)}</div><div class="ln-meta"><span>${esc(md(l.date))}</span>${
+            l.slipNo && l.slipNo !== p.slipNo ? `<span>伝票 ${esc(l.slipNo)}</span>` : ''
+          }<span>×${num(l.qty)}</span>${l.unitPrice ? `<span>@${yen(l.unitPrice)}</span>` : ''}<span>${yen(l.amount)}</span>${l.use !== '在庫用' ? `<span class="chip">${esc(l.use)}</span>` : ''}</div></li>`,
+        )
+        .join('')}</ul>`
+    : '<p class="muted">明細はありません（合計額だけの書類）</p>';
+  return `${lines}
+    <dl class="inv-sum"><dt>小計（税抜）</dt><dd>${yen(p.net)}</dd>${
+      p.docType === '納品書' && !p.tax && p.total === p.net ? '<dt>消費税</dt><dd>請求書で計算</dd>' : `<dt>消費税</dt><dd>${yen(p.tax)}</dd><dt class="grand">合計（税込）</dt><dd class="grand">${yen(p.total)}</dd>`
+    }</dl>
+    ${p.note ? `<p class="muted">${esc(p.note)}</p>` : ''}
+    <div class="row end">${originalButtons(p)}<button class="btn small" data-buy-back>確認に戻す</button></div>`;
+}
+
 export function renderPurchases() {
   const s = store.getState();
   const d = derived();
-  const confirmed = s.purchases.filter((p) => p.status === '確定').sort((a, b) => b.date.localeCompare(a.date));
+  const confirmed = s.purchases.filter((p) => p.status === '確定').sort((a, b) => b.date.localeCompare(a.date) || a.supplier.localeCompare(b.supplier, 'ja'));
   const byMonth = Map.groupBy ? Map.groupBy(confirmed, (p) => p.date.slice(0, 7)) : confirmed.reduce((m, p) => m.set(p.date.slice(0, 7), [...(m.get(p.date.slice(0, 7)) || []), p]), new Map());
-  const open = new Set([...document.querySelectorAll('#purchases details[open]')].map((x) => x.dataset.month));
+  const open = new Set([...document.querySelectorAll('#purchases details.month[open]')].map((x) => x.dataset.month));
+  const period = $('#orig-period')?.value;
+  const periods = downloadPeriods(s.purchases);
   const { diffs, matched } = d.purchases;
   renderResult();
   $('#purchases').innerHTML = `
@@ -109,27 +198,118 @@ export function renderPurchases() {
           : `<p class="reconcile ok">✓ 納品書と請求書の伝票 ${matched}件が一致しています</p>`
     }</div>
     <div class="card"><h2>保存済みの仕入</h2>${
+      periods.length
+        ? `<div class="row"><select id="orig-period" aria-label="ダウンロードする期間">${periods
+            .map((x) => `<option value="${esc(x.key)}" ${x.key === period ? 'selected' : ''}>${esc(x.label)}</option>`)
+            .join('')}</select><button class="btn" id="orig-zip" ${zipBusy ? 'disabled' : ''}>原本をまとめてダウンロード</button></div>
+          <p class="muted pre" id="orig-zip-msg" role="status">${esc(zipMsg || '選んだ期間の原本（PDF・写真）と一覧表（CSV）を1つのZIPにします。確定申告のときなどに。')}</p>`
+        : ''
+    }${
       confirmed.length
         ? [...byMonth]
             .map(
-              ([m, list]) => `<details class="month" data-month="${m}" ${open.has(m) ? 'open' : ''}><summary><span class="m-label">${m.slice(0, 4)}年${Number(m.slice(5))}月</span><span class="m-meta">${list.length}件</span></summary><ul class="simple">${list
-                .map((p) => `<li data-buy="${esc(p.id)}"><div>${esc(p.supplier)} <span class="chip">${p.docType}</span>${p.autoSaved ? ' <span class="chip ok">自動保存</span>' : ''}<br><small class="muted">${esc(p.date)}・${p.slipNo ? `伝票 ${esc(p.slipNo)}・` : ''}税抜 ${yen(p.net)}</small></div><button class="btn small" data-buy-back>確認に戻す</button></li>`)
-                .join('')}</ul></details>`,
+              ([m, list]) => `<details class="month" data-month="${m}" ${open.has(m) ? 'open' : ''}><summary><span class="m-label">${m.slice(0, 4)}年${Number(m.slice(5))}月</span><span class="m-meta">${list.length}件 ／ 税抜 ${yen(
+                list.reduce((s, p) => s + p.net, 0),
+              )}</span></summary><div class="inv-list">${list
+                .map(
+                  (p) => `<details class="inv" data-buy="${esc(p.id)}" ${openBuys.has(p.id) ? 'open' : ''}><summary><div class="inv-head"><b>${esc(md(p.date))}</b> ${esc(p.supplier)} <span class="chip">${p.docType}</span>${
+                    p.autoSaved ? ' <span class="chip ok">自動保存</span>' : ''
+                  }<br><small class="muted">${p.slipNo ? `伝票 ${esc(p.slipNo)} ／ ` : ''}${p.lines.length}明細 ／ 税抜 ${yen(p.net)}${p.original?.path ? ' ／ 原本あり' : ''}</small></div></summary>
+                  <div class="inv-body">${openBuys.has(p.id) ? buyBody(p) : ''}</div></details>`,
+                )
+                .join('')}</div></details>`,
             )
             .join('')
         : '<p class="muted">まだありません</p>'
     }</div>`;
+  fillOriginalLinks($('#purchases'));
+}
+
+$('#purchases').addEventListener(
+  'toggle',
+  (e) => {
+    const el = e.target;
+    if (!el.matches?.('details.inv')) return;
+    const id = el.dataset.buy;
+    if (!el.open) return openBuys.delete(id);
+    openBuys.add(id);
+    const p = store.getState().purchases.find((x) => x.id === id);
+    if (!p) return;
+    const body = el.querySelector('.inv-body');
+    body.innerHTML = buyBody(p);
+    fillOriginalLinks(body);
+  },
+  true,
+);
+
+// 原本を1件ずつ付ける
+let attachTo = null;
+$('#purchase-original-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  const p = store.getState().purchases.find((x) => x.id === attachTo);
+  if (!file || !p) return;
+  try {
+    await store.savePurchases([{ ...p, original: await uploadOriginal(file, p) }]);
+  } catch (err) {
+    fail(err.code === 'storage/unauthorized' ? new Error('原本を保存する権限がありません') : err);
+  }
+});
+
+async function downloadZip(key) {
+  const label = $('#orig-period').selectedOptions[0]?.textContent || key;
+  const plan = downloadPlan(store.getState().purchases, key);
+  const withFile = plan.filter((x) => x.path);
+  const say = (t) => {
+    zipMsg = t;
+    const el = $('#orig-zip-msg');
+    if (el) el.textContent = t;
+  };
+  zipBusy = true;
+  $('#orig-zip').disabled = true;
+  try {
+    const files = [];
+    for (const [i, x] of withFile.entries()) {
+      say(`原本を集めています（${i}/${withFile.length}件）…`);
+      files.push({ name: x.path, data: await originalBytes(x.p) });
+    }
+    files.push({ name: '一覧.csv', data: new TextEncoder().encode(downloadCsv(plan)) });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(makeZip(files));
+    a.download = `仕入の原本_${key.replace('/', '-')}.zip`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    const none = plan.length - withFile.length;
+    say(`${label}：原本${withFile.length}件と一覧表をダウンロードしました${none ? `（原本のない書類${none}件は一覧表だけに載せています）` : ''}`);
+  } catch (err) {
+    console.error(err);
+    say(`ダウンロードできませんでした：${err.code === 'storage/unauthorized' ? '権限がありません' : err.message}`);
+  } finally {
+    zipBusy = false;
+    if ($('#orig-zip')) $('#orig-zip').disabled = false;
+  }
 }
 
 $('#purchases').addEventListener('click', async (e) => {
+  const a = e.target.closest('a[data-orig]');
+  if (a && a.getAttribute('href') === '#') {
+    e.preventDefault();
+    return alert('原本を準備しています。少し待ってからもう一度押してください');
+  }
   const b = e.target.closest('button');
   if (!b) return;
+  if (b.id === 'orig-zip') return downloadZip($('#orig-period').value);
   const p = store.getState().purchases.find((x) => x.id === b.closest('[data-buy]')?.dataset.buy);
   if (!p) return;
   try {
     if (b.dataset.use) {
       edits.set(p.id, { ...edits.get(p.id), [b.dataset.use]: USES[(USES.indexOf(b.dataset.now) + 1) % USES.length] });
       renderPurchases();
+    } else if ('origAttach' in b.dataset) {
+      attachTo = p.id;
+      $('#purchase-original-file').click();
     } else if ('buyOk' in b.dataset) {
       const errors = checkPurchase(p);
       if (errors.length && !confirm(`${errors.join('\n')}\n\nこのまま保存しますか？（税抜合計 ${yen(p.net)} で数えます）`)) return;
@@ -138,7 +318,7 @@ $('#purchases').addEventListener('click', async (e) => {
       edits.delete(p.id);
     } else if ('buyBack' in b.dataset) await store.savePurchases([{ ...p, status: '確認待ち', autoSaved: false }]);
     else if ('buyDel' in b.dataset) {
-      if (confirm(`${p.supplier} ${p.date} の${p.docType}を削除しますか？`)) await store.deletePurchase(p.id);
+      if (confirm(`${p.supplier} ${p.date} の${p.docType}を削除しますか？${p.original?.path ? '（原本のファイルは残ります）' : ''}`)) await store.deletePurchase(p.id);
     } else if ('buyEdit' in b.dataset) openDialog(p);
   } catch (err) {
     fail(err);
