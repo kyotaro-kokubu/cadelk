@@ -2,7 +2,7 @@
 import * as store from './cloud-store.js';
 import { $, esc, yen, num } from './dom.js';
 import { derived, today } from './derived.js';
-import { USES, checkPurchase, normalizePurchase, parsePurchaseJson, planImport, downloadPeriods, downloadPlan, downloadCsv } from './purchases.js';
+import { USES, originalFileName, checkPurchase, normalizePurchase, parsePurchaseJson, planImport, downloadPeriods, downloadPlan, downloadCsv } from './purchases.js';
 import { uploadOriginal, fillOriginalLinks, cachedUrl, originalBytes } from './originals.js';
 import { makeZip } from './zip.js';
 
@@ -14,6 +14,7 @@ const edits = new Map(); // 確認待ちの書類で変えた区分（保存前�
 const openBuys = new Set(); // 明細を開いている保存済みの書類
 // 取込の結果。毎晩の自動取込（ブラウザ操作）もこの表示と data-* を読むので、形を変えるときは README も直す
 let result = { state: '', text: '', saved: 0, waiting: 0, skipped: 0, originals: 0 };
+let buyTab = '請求書'; // 保存済みの仕入で見ている種類（請求書＝最終、納品書＝途中の速報）
 let zipMsg = '';
 let zipBusy = false;
 
@@ -176,52 +177,80 @@ function buyBody(p) {
     <div class="row end">${originalButtons(p)}<button class="btn small" data-buy-back>確認に戻す</button></div>`;
 }
 
+// 納品書の消込の状態（請求書と突き合わせた結果）
+const NOTE_CHIP = { 消込済み: ['ok', '消込済み'], 金額が違う: ['warn', '消込済み・金額が違う'], 請求書にない: ['warn', '請求書にない'], 請求待ち: ['', '請求待ち'] };
+const sumNet = (list) => list.reduce((t, p) => t + p.net, 0);
+
+function buyRow(p, notes) {
+  const [cls, label] = (p.docType === '納品書' && NOTE_CHIP[notes.get(p.id)?.state]) || [];
+  const id = esc(p.id);
+  return `<div class="inv-wrap" data-buy="${id}"><details class="inv" data-buy="${id}" ${openBuys.has(p.id) ? 'open' : ''}><summary><div class="inv-head"><b>${esc(md(p.date))}</b> ${esc(p.supplier)}${
+    label ? ` <span class="chip ${cls}">${label}</span>` : ''
+  }${p.autoSaved ? ' <span class="chip ok">自動保存</span>' : ''}<br><small class="muted">${p.slipNo ? `伝票 ${esc(p.slipNo)} ／ ` : ''}${p.lines.length}明細 ／ 税抜 ${yen(p.net)}</small></div></summary>
+    <div class="inv-body">${openBuys.has(p.id) ? buyBody(p) : ''}</div></details>${
+      p.original?.path ? '<button class="btn small inv-dl" data-orig-dl>ダウンロード</button>' : '<button class="btn small inv-dl none" data-orig-attach>原本を付ける</button>'
+    }</div>`;
+}
+
+// 月の見出し。納品書は請求書が届くまでの速報なので、請求書とは足さない
+function monthMeta(list, notes) {
+  if (buyTab === '請求書') return `${list.length}件 ／ 税抜 ${yen(sumNet(list))}`;
+  const wait = list.filter((p) => notes.get(p.id)?.state === '請求待ち');
+  const check = list.filter((p) => ['金額が違う', '請求書にない'].includes(notes.get(p.id)?.state)).length;
+  return `${list.length}件 ／ ${wait.length ? `請求待ち ${wait.length}件 ${yen(sumNet(wait))}` : check ? `要確認 ${check}件` : 'すべて消込済み'}`;
+}
+
+function savedCard(confirmed, notes) {
+  const shown = confirmed.filter((p) => p.docType === buyTab);
+  const byMonth = shown.reduce((m, p) => m.set(p.date.slice(0, 7), [...(m.get(p.date.slice(0, 7)) || []), p]), new Map());
+  const open = new Set([...document.querySelectorAll('#purchases details.month[open]')].map((x) => x.dataset.month));
+  const period = $('#orig-period')?.value;
+  const periods = downloadPeriods(confirmed, buyTab);
+  return `<div class="card"><h2>保存済みの仕入</h2>
+    <div class="seg wide-seg" id="buy-type">${['請求書', '納品書']
+      .map((t) => `<button data-v="${t}" class="${t === buyTab ? 'on' : ''}" aria-pressed="${t === buyTab}">${t} <small>${confirmed.filter((p) => p.docType === t).length}件</small></button>`)
+      .join('')}</div>
+    <p class="muted">${
+      buyTab === '請求書'
+        ? '最終の金額です。確定申告にはこちらを使います。'
+        : '請求書が届くまでの速報です。請求書が届くと消し込み、仕入には請求書の分だけを数えます。「請求待ち」は、まだ請求書が届いていないものです。'
+    }</p>${
+      periods.length
+        ? `<div class="row"><select id="orig-period" aria-label="ダウンロードする期間">${periods
+            .map((x) => `<option value="${esc(x.key)}" ${x.key === period ? 'selected' : ''}>${esc(x.label)}</option>`)
+            .join('')}</select><button class="btn" id="orig-zip" ${zipBusy ? 'disabled' : ''}>${buyTab}をまとめてダウンロード</button></div>
+          <p class="muted pre" id="orig-zip-msg" role="status">${esc(zipMsg || `選んだ期間の${buyTab}の原本（PDF・写真）と一覧表（CSV）を1つのZIPにします。`)}</p>`
+        : ''
+    }${
+      shown.length
+        ? [...byMonth]
+            .map(
+              ([m, list]) => `<details class="month" data-month="${m}" ${open.has(m) ? 'open' : ''}><summary><span class="m-label">${m.slice(0, 4)}年${Number(m.slice(5))}月</span><span class="m-meta">${monthMeta(list, notes)}</span></summary><div class="inv-list">${list.map((p) => buyRow(p, notes)).join('')}</div></details>`,
+            )
+            .join('')
+        : `<p class="muted">${buyTab}はまだありません</p>`
+    }</div>`;
+}
+
 export function renderPurchases() {
   const s = store.getState();
   const d = derived();
   const confirmed = s.purchases.filter((p) => p.status === '確定').sort((a, b) => b.date.localeCompare(a.date) || a.supplier.localeCompare(b.supplier, 'ja'));
-  const byMonth = Map.groupBy ? Map.groupBy(confirmed, (p) => p.date.slice(0, 7)) : confirmed.reduce((m, p) => m.set(p.date.slice(0, 7), [...(m.get(p.date.slice(0, 7)) || []), p]), new Map());
-  const open = new Set([...document.querySelectorAll('#purchases details.month[open]')].map((x) => x.dataset.month));
-  const period = $('#orig-period')?.value;
-  const periods = downloadPeriods(s.purchases);
-  const { diffs, matched } = d.purchases;
+  const { diffs, matched, notes } = d.purchases;
+  const waitInvoice = confirmed.filter((p) => notes.get(p.id)?.state === '請求待ち').length;
   renderResult();
   $('#purchases').innerHTML = `
     ${d.waiting.length ? `<h3 class="sec">確認待ち <small>${d.waiting.length}件</small></h3>${d.waiting.map(waitingCard).join('')}` : ''}
-    <div class="card"><h2>請求書との照合</h2>${
+    <div class="card"><h2>納品書の消込</h2>${
       !confirmed.some((p) => p.docType === '請求書')
-        ? '<p class="muted">仕入先の請求書を保存すると、納品書と伝票番号で照合します。</p>'
+        ? '<p class="muted">仕入先の請求書を保存すると、納品書を消し込みます。</p>'
         : diffs.length
-          ? `<p class="reconcile ng">⚠ 確認が必要な伝票が${diffs.length}件あります（一致 ${matched}件）</p><ul class="simple">${diffs
-              .map((x) => `<li><div>${esc(x.supplier)}・伝票 ${esc(x.slipNo || 'なし')} <small class="muted">${esc(x.date)}</small><br><small class="warn-text">${x.kind}：納品書 ${yen(x.note)}${x.invoice == null ? '' : ` ／ 請求書 ${yen(x.invoice)}（請求書の金額で数えています）`}</small></div></li>`)
+          ? `<p class="reconcile ng">⚠ 確認が必要な納品書が${diffs.length}件あります（消込済み ${matched}件）</p><ul class="simple">${diffs
+              .map((x) => `<li><div>${esc(x.supplier)}・伝票 ${esc(x.slipNo || 'なし')} <small class="muted">${esc(x.date)}</small><br><small class="warn-text">${x.kind}：納品書 ${yen(x.note)}${x.invoice == null ? '（請求書の金額だけで数えています）' : ` ／ 請求書 ${yen(x.invoice)}（請求書の金額で数えています）`}</small></div></li>`)
               .join('')}</ul>`
-          : `<p class="reconcile ok">✓ 納品書と請求書の伝票 ${matched}件が一致しています</p>`
-    }</div>
-    <div class="card"><h2>保存済みの仕入</h2>${
-      periods.length
-        ? `<div class="row"><select id="orig-period" aria-label="ダウンロードする期間">${periods
-            .map((x) => `<option value="${esc(x.key)}" ${x.key === period ? 'selected' : ''}>${esc(x.label)}</option>`)
-            .join('')}</select><button class="btn" id="orig-zip" ${zipBusy ? 'disabled' : ''}>原本をまとめてダウンロード</button></div>
-          <p class="muted pre" id="orig-zip-msg" role="status">${esc(zipMsg || '選んだ期間の原本（PDF・写真）と一覧表（CSV）を1つのZIPにします。確定申告のときなどに。')}</p>`
-        : ''
-    }${
-      confirmed.length
-        ? [...byMonth]
-            .map(
-              ([m, list]) => `<details class="month" data-month="${m}" ${open.has(m) ? 'open' : ''}><summary><span class="m-label">${m.slice(0, 4)}年${Number(m.slice(5))}月</span><span class="m-meta">${list.length}件 ／ 税抜 ${yen(
-                list.reduce((s, p) => s + p.net, 0),
-              )}</span></summary><div class="inv-list">${list
-                .map(
-                  (p) => `<details class="inv" data-buy="${esc(p.id)}" ${openBuys.has(p.id) ? 'open' : ''}><summary><div class="inv-head"><b>${esc(md(p.date))}</b> ${esc(p.supplier)} <span class="chip">${p.docType}</span>${
-                    p.autoSaved ? ' <span class="chip ok">自動保存</span>' : ''
-                  }<br><small class="muted">${p.slipNo ? `伝票 ${esc(p.slipNo)} ／ ` : ''}${p.lines.length}明細 ／ 税抜 ${yen(p.net)}${p.original?.path ? ' ／ 原本あり' : ''}</small></div></summary>
-                  <div class="inv-body">${openBuys.has(p.id) ? buyBody(p) : ''}</div></details>`,
-                )
-                .join('')}</div></details>`,
-            )
-            .join('')
-        : '<p class="muted">まだありません</p>'
-    }</div>`;
+          : `<p class="reconcile ok">✓ 納品書 ${matched}件を請求書で消し込みました</p>`
+    }${waitInvoice ? `<p class="muted">請求待ちの納品書 ${waitInvoice}件（請求書が届くまで、納品書の金額で数えています）</p>` : ''}</div>
+    ${savedCard(confirmed, notes)}`;
   fillOriginalLinks($('#purchases'));
 }
 
@@ -256,9 +285,34 @@ $('#purchase-original-file').addEventListener('change', async (e) => {
   }
 });
 
+function saveBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
+const downloadError = (err) => `ダウンロードできませんでした：${err.code === 'storage/unauthorized' ? '権限がありません' : err.message}`;
+
+// 1件だけダウンロード（名前は 日付_仕入先_種類_伝票番号）
+async function downloadOne(p, button) {
+  button.disabled = true;
+  try {
+    saveBlob(new Blob([await originalBytes(p)], { type: p.original.type || 'application/octet-stream' }), originalFileName(p));
+  } catch (err) {
+    console.error(err);
+    alert(downloadError(err));
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function downloadZip(key) {
+  const docType = buyTab;
   const label = $('#orig-period').selectedOptions[0]?.textContent || key;
-  const plan = downloadPlan(store.getState().purchases, key);
+  const plan = downloadPlan(store.getState().purchases, key, docType);
   const withFile = plan.filter((x) => x.path);
   const say = (t) => {
     zipMsg = t;
@@ -274,18 +328,12 @@ async function downloadZip(key) {
       files.push({ name: x.path, data: await originalBytes(x.p) });
     }
     files.push({ name: '一覧.csv', data: new TextEncoder().encode(downloadCsv(plan)) });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(makeZip(files));
-    a.download = `仕入の原本_${key.replace('/', '-')}.zip`;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    saveBlob(makeZip(files), `仕入の${docType}_${key.replace('/', '-')}.zip`);
     const none = plan.length - withFile.length;
-    say(`${label}：原本${withFile.length}件と一覧表をダウンロードしました${none ? `（原本のない書類${none}件は一覧表だけに載せています）` : ''}`);
+    say(`${label}：${docType}の原本${withFile.length}件と一覧表をダウンロードしました${none ? `（原本のない書類${none}件は一覧表だけに載せています）` : ''}`);
   } catch (err) {
     console.error(err);
-    say(`ダウンロードできませんでした：${err.code === 'storage/unauthorized' ? '権限がありません' : err.message}`);
+    say(downloadError(err));
   } finally {
     zipBusy = false;
     if ($('#orig-zip')) $('#orig-zip').disabled = false;
@@ -301,13 +349,20 @@ $('#purchases').addEventListener('click', async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.id === 'orig-zip') return downloadZip($('#orig-period').value);
+  if (b.closest('#buy-type')) {
+    if (zipBusy) return; // まとめてダウンロードの途中で、メッセージと種類が食い違わないように
+    buyTab = b.dataset.v;
+    zipMsg = '';
+    return renderPurchases();
+  }
   const p = store.getState().purchases.find((x) => x.id === b.closest('[data-buy]')?.dataset.buy);
   if (!p) return;
   try {
     if (b.dataset.use) {
       edits.set(p.id, { ...edits.get(p.id), [b.dataset.use]: USES[(USES.indexOf(b.dataset.now) + 1) % USES.length] });
       renderPurchases();
-    } else if ('origAttach' in b.dataset) {
+    } else if ('origDl' in b.dataset) await downloadOne(p, b);
+    else if ('origAttach' in b.dataset) {
       attachTo = p.id;
       $('#purchase-original-file').click();
     } else if ('buyOk' in b.dataset) {

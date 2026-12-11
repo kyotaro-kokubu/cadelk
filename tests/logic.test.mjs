@@ -108,10 +108,46 @@ test('仕入：請求書と納品書を二重に数えず、区分は納品書�
       lines: [{ name: '赤A', qty: 2, amount: 3000, slipNo: '512', date: '2026-12-05' }, { name: '白', qty: 1, amount: 1200, slipNo: '600', date: '2026-12-06' }] }),
   ]));
   const r = effectivePurchases(docs);
-  assert.equal(r.items.reduce((s, x) => s + x.amount, 0), 4700);
+  // 月末の請求書が届いた月は請求書の金額だけ。請求書にない納品書（700）は数えず、差の一覧に出す
+  assert.equal(r.items.reduce((s, x) => s + x.amount, 0), 4200);
   assert.equal(r.items.find((x) => x.name === '赤A').use, '取り寄せ');
   assert.equal(r.matched, 1);
   assert.deepEqual(r.diffs.map((x) => x.kind).sort(), ['請求書にない納品書', '金額が違う'].sort());
+  assert.deepEqual(docs.slice(0, 3).map((p) => r.notes.get(p.id).state), ['消込済み', '金額が違う', '請求書にない']);
+});
+
+test('仕入の消込：番号が違っても同じ仕入先・金額・近い日付なら消し込む（タノムの発注書）', () => {
+  const inv = (o) => buy({ docType: '請求書', slipNo: 'S1', date: '2026-12-31', net: 3000, lines: [{ name: '赤A', qty: 2, amount: 3000, slipNo: 'X9', date: '2026-12-12' }], ...o });
+  const run = (...o) => {
+    const docs = parsePurchaseJson(JSON.stringify(o));
+    const r = effectivePurchases(docs);
+    return { sum: r.items.reduce((s, x) => s + x.amount, 0), dates: r.items.map((x) => x.date), states: docs.filter((p) => p.docType === '納品書').map((p) => r.notes.get(p.id).state) };
+  };
+  // 発注日12/9 → 請求書の納品日12/12 で1回だけ数える
+  assert.deepEqual(run(buy({ slipNo: '3864', date: '2026-12-09', tax: 0, total: 3000 }), inv()), { sum: 3000, dates: ['2026/12/12'], states: ['消込済み'] });
+  // 同じ金額が2つあれば近い日付から1つずつ。残りは請求書にない
+  assert.deepEqual(run(buy({ slipNo: '1', date: '2026-12-02' }), buy({ slipNo: '2', date: '2026-12-11' }), inv()).states, ['請求書にない', '消込済み']);
+  // 別の仕入先・離れた日付は消し込まない
+  assert.deepEqual(run(buy({ supplier: '仕入先C' }), inv()), { sum: 6000, dates: ['2026/12/12', '2026/12/05'], states: ['請求待ち'] });
+  // 請求日より後の納品書は、同じ金額でも次の請求書の分
+  assert.deepEqual(run(buy({ slipNo: '9', date: '2027-01-04' }), inv({ lines: [{ name: '赤A', qty: 2, amount: 3000, slipNo: 'X9', date: '2026-12-28' }] })).states, ['請求待ち']);
+  // 請求書に納品日がなければ、請求の期間に入っていればよい（数える日は納品書のまま）
+  assert.deepEqual(run(buy({ date: '2026-12-03' }), inv({ lines: [] })), { sum: 3000, dates: ['2026/12/03'], states: ['消込済み'] });
+});
+
+test('仕入の消込：請求書がまだ届いていない期間の納品書は請求待ちとして数える', () => {
+  const inv = (o) => buy({ docType: '請求書', slipNo: 'S1', net: 1000, tax: 100, total: 1100, lines: [{ name: '白', qty: 1, amount: 1000, slipNo: '900' }], ...o });
+  const state = (note, ...invs) => {
+    const docs = parsePurchaseJson(JSON.stringify([buy(note), ...invs]));
+    return effectivePurchases(docs).notes.get(docs[0].id).state;
+  };
+  assert.equal(state({ date: '2026-12-05' }, inv({ date: '2026-11-30' })), '請求待ち'); // 次の月
+  assert.equal(state({ date: '2026-11-28' }, inv({ date: '2026-11-30' })), '請求書にない');
+  assert.equal(state({ date: '2026-12-03' }, inv({ date: '2026-12-05' })), '請求待ち'); // 月の途中の都度請求
+  assert.equal(state({ date: '2026-10-28' }, inv({ date: '2026-11-30' })), '請求待ち'); // 前の月の請求書がない
+  const two = [{ name: 'a', qty: 1, amount: 400, slipNo: '901' }, { name: 'b', qty: 1, amount: 600, slipNo: '902' }];
+  assert.equal(state({ date: '2026-10-25' }, inv({ date: '2026-11-20', lines: two })), '請求書にない'); // 20日締め
+  assert.equal(state({ date: '2026-11-25' }, inv({ date: '2026-11-20', lines: two })), '請求待ち');
 });
 
 test('仕入：確認待ちは数えない', () => {
@@ -231,12 +267,15 @@ test('原本のダウンロード：名前、期間、同じ名前の番号、�
     { ...base, date: '2026/10/31', supplier: '乙,"丙"', slipNo: '' },
     { ...base, date: '2025/12/31', original: o(3) },
     { ...base, date: '2026/11/01', status: '確認待ち', original: o(4) },
+    { ...base, date: '2026/12/01', docType: '納品書', original: o(5) },
   ];
   assert.equal(originalFileName(list[0]), '2026-11-30_A_B 商店_請求書_12.jpg');
-  assert.deepEqual(downloadPeriods(list).map((x) => x.key), ['2026', '2026/11', '2026/10', '2025', '2025/12']);
-  const plan = downloadPlan(list, '2026');
+  assert.deepEqual(downloadPeriods(list, '請求書').map((x) => x.key), ['2026', '2026/11', '2026/10', '2025', '2025/12']);
+  const plan = downloadPlan(list, '2026', '請求書');
   assert.deepEqual(plan.map((x) => x.path), ['', '2026-11/2026-11-30_A_B 商店_請求書_12.jpg', '2026-11/2026-11-30_A_B 商店_請求書_12(2).jpg']);
-  assert.equal(downloadPlan(list, '2026/11').length, 2);
+  assert.equal(downloadPlan(list, '2026/11', '請求書').length, 2);
+  assert.deepEqual(downloadPeriods(list, '納品書').map((x) => x.key), ['2026', '2026/12']);
+  assert.deepEqual(downloadPlan(list, '2026', '納品書').map((x) => x.path), ['2026-12/2026-12-01_A_B 商店_納品書_12.jpg']);
   const csv = downloadCsv(plan);
   assert.ok(csv.startsWith('﻿日付,仕入先,書類,伝票番号,税抜,消費税,合計,原本\r\n2026/10/31,"乙,""丙""",請求書,,1000,100,1100,（原本なし）\r\n'));
 });

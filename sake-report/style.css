@@ -273,6 +273,12 @@ details.inv > summary::-webkit-details-marker { display: none; }
 details.inv > summary::before { content: '▸'; position: absolute; left: 2px; top: 8px; color: var(--muted); }
 details.inv[open] > summary::before { content: '▾'; }
 .inv-body { padding: 0 0 10px; }
+.inv-wrap { position: relative; }
+.inv-wrap > details.inv > summary { padding-right: 112px; min-height: 48px; }
+.inv-dl { position: absolute; top: 9px; right: 0; width: 100px; }
+.inv-dl.none { color: var(--muted); border-style: dashed; }
+.inv-head .chip:not(.ok, .warn) { background: var(--bg); color: var(--muted); }
+.inv-head .chip.warn { cursor: inherit; }
 .inv-table td.nm { text-align: left; white-space: normal; min-width: 12em; max-width: 22em; }
 .inv-table td.nm div { margin-top: 2px; }
 .inv-table td:first-child, .inv-table th:first-child { text-align: left; }

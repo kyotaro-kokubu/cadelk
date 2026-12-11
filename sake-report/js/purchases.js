@@ -107,51 +107,90 @@ function itemsOf(p) {
   return items;
 }
 
-// 確定した書類から、仕入として数える明細を作る（二重に数えない）
-// 請求書にある伝票は、納品書と金額が同じなら納品書の明細（区分を付けてある）を使い、違えば請求書の明細を使う
+const dayNo = (d) => Date.UTC(d.slice(0, 4), d.slice(5, 7) - 1, d.slice(8)) / 86400000;
+const NEAR = 14; // 番号が違う納品書と請求書の伝票を、同じものとみなす日付の差（発注日と納品日のずれ）
+// 締めの請求書（月末の日付か、伝票が2つ以上）が受け持つ期間に入っているか。期間は前の月の同じ日の翌日から請求日まで（月末ならその月）
+function coversDate(inv, slips, date) {
+  const [y, m, d] = inv.date.split('/').map(Number);
+  const monthEnd = d === new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (!monthEnd && slips < 2) return false;
+  const from = monthEnd ? Date.UTC(y, m - 1, 1) : Date.UTC(y, m - 2, Math.min(d, new Date(Date.UTC(y, m - 1, 0)).getUTCDate()) + 1);
+  return dayNo(date) >= from / 86400000 && date <= inv.date;
+}
+
+// 確定した書類から、仕入として数える明細を作る（二重に数えない）。納品書は速報、請求書が最終
+// 1. 伝票番号が同じ納品書を消し込む。金額も同じなら納品書の明細（区分を付けてある）を使い、違えば請求書の明細を使う
+// 2. 番号が合わないもの（タノムの発注番号など）は、同じ仕入先・同じ金額・近い日付の伝票で消し込む
+// 3. 締めの請求書が届いた期間の納品書は、請求書になくても数えない（差の一覧に出す）。届いていなければ「請求待ち」として数える
+// notes：納品書の id → { state: 消込済み／金額が違う／請求書にない／請求待ち, invoiceId }
 export function effectivePurchases(purchases) {
   const confirmed = purchases.filter((p) => p.status === '確定');
-  const slip = (supplier, no) => `${supplierKey(supplier)}\u0000${slipKey(no)}`;
+  const invoices = confirmed.filter((p) => p.docType === '請求書');
+  const left = new Set(confirmed.filter((p) => p.docType === '納品書')); // まだ消し込んでいない納品書
   const notes = new Map();
-  for (const p of confirmed.filter((x) => x.docType === '納品書')) {
-    const k = slipKey(p.slipNo) ? slip(p.supplier, p.slipNo) : `id:${p.id}`;
-    notes.set(k, { p, items: itemsOf(p), sum: p.net });
-  }
   const items = [];
   const diffs = [];
-  const used = new Set();
-  const invoicedMonths = new Set();
   let matched = 0;
-  for (const inv of confirmed.filter((x) => x.docType === '請求書')) {
-    const bySlip = new Map();
+  const groups = []; // 請求書を伝票ごとに分けたもの（伝票番号のない明細は日付ごと）
+  const slips = new Map();
+  for (const inv of invoices) {
+    const by = new Map();
     for (const it of itemsOf(inv)) {
-      const k = slip(inv.supplier, it.slipNo === inv.slipNo ? '' : it.slipNo);
-      if (!bySlip.has(k)) bySlip.set(k, []);
-      bySlip.get(k).push(it);
-      invoicedMonths.add(`${supplierKey(inv.supplier)}\u0000${it.date.slice(0, 7)}`);
+      const no = it.slipNo === inv.slipNo ? '' : slipKey(it.slipNo);
+      const k = no || `date:${it.date}`;
+      if (!by.has(k)) by.set(k, { inv, supplier: supplierKey(inv.supplier), no, date: it.date, items: [], sum: 0 });
+      const g = by.get(k);
+      g.items.push(it);
+      g.sum += it.amount;
     }
-    for (const [k, its] of bySlip) {
-      const note = k.endsWith('\u0000') ? null : notes.get(k);
-      const sum = its.reduce((s, x) => s + x.amount, 0);
-      if (note && !used.has(k)) {
-        used.add(k);
-        if (note.sum === sum) {
-          matched++;
-          items.push(...note.items);
-          continue;
-        }
-        diffs.push({ kind: '金額が違う', supplier: inv.supplier, slipNo: note.p.slipNo, date: note.p.date, note: note.sum, invoice: sum });
-      }
-      items.push(...its);
+    slips.set(inv, by.size);
+    groups.push(...by.values());
+  }
+  const clear = (g, p, state) => {
+    g.note = p;
+    left.delete(p);
+    notes.set(p.id, { state, invoiceId: g.inv.id });
+  };
+  for (const g of groups) {
+    const p = g.no && [...left].find((x) => supplierKey(x.supplier) === g.supplier && slipKey(x.slipNo) === g.no);
+    if (!p) continue;
+    if (p.net === g.sum) {
+      matched++;
+      clear(g, p, '消込済み');
+      g.items = itemsOf(p);
+    } else {
+      clear(g, p, '金額が違う');
+      diffs.push({ kind: '金額が違う', supplier: g.inv.supplier, slipNo: p.slipNo, date: p.date, note: p.net, invoice: g.sum });
     }
   }
-  for (const [k, v] of notes) {
-    if (used.has(k)) continue;
-    items.push(...v.items);
-    if (invoicedMonths.has(`${supplierKey(v.p.supplier)}\u0000${v.p.date.slice(0, 7)}`))
-      diffs.push({ kind: '請求書にない納品書', supplier: v.p.supplier, slipNo: v.p.slipNo, date: v.p.date, note: v.sum, invoice: null });
+  const pairs = [];
+  for (const p of left)
+    for (const g of groups) {
+      if (g.note || g.supplier !== supplierKey(p.supplier) || g.sum !== p.net || !p.net) continue;
+      if (p.date > g.inv.date) continue; // 請求日より後の納品書は、その請求書には載らない（同じ金額の注文の繰り返し）
+      const gap = Math.abs(dayNo(g.date) - dayNo(p.date));
+      // 請求書に納品日がなく請求日になっているときは、請求の期間に入っていればよい
+      if (gap <= NEAR || (g.date === g.inv.date && coversDate(g.inv, slips.get(g.inv), p.date))) pairs.push({ p, g, gap });
+    }
+  for (const { p, g } of pairs.sort((x, y) => x.gap - y.gap)) {
+    if (g.note || !left.has(p)) continue;
+    matched++;
+    const date = g.date; // 数える日は請求書の納品日に合わせる（請求日しかなければ納品書の日付）
+    clear(g, p, '消込済み');
+    g.items = itemsOf(p).map((x) => (date === g.inv.date ? x : { ...x, date }));
   }
-  return { items, diffs, matched };
+  for (const g of groups) items.push(...g.items);
+  for (const p of left) {
+    const inv = invoices.find((x) => supplierKey(x.supplier) === supplierKey(p.supplier) && coversDate(x, slips.get(x), p.date));
+    if (inv) {
+      notes.set(p.id, { state: '請求書にない', invoiceId: inv.id });
+      diffs.push({ kind: '請求書にない納品書', supplier: p.supplier, slipNo: p.slipNo, date: p.date, note: p.net, invoice: null });
+    } else {
+      notes.set(p.id, { state: '請求待ち', invoiceId: '' });
+      items.push(...itemsOf(p));
+    }
+  }
+  return { items, diffs, matched, notes };
 }
 
 // ---- 原本のダウンロード ----
@@ -167,9 +206,9 @@ export function originalExt(name, type) {
 export function originalFileName(p, ext = p.original?.ext || originalExt(p.original?.name, p.original?.type) || 'pdf') {
   return [p.date.replaceAll('/', '-'), safe(p.supplier), p.docType, p.slipNo && safe(p.slipNo)].filter(Boolean).join('_') + '.' + ext;
 }
-// まとめてダウンロードの期間（年と月。新しい順）
-export function downloadPeriods(purchases) {
-  const months = [...new Set(purchases.filter((p) => p.status === '確定').map((p) => p.date.slice(0, 7)))].sort().reverse();
+// まとめてダウンロードの期間（年と月。新しい順）。docType：請求書か納品書（確定申告に使うのは請求書なので混ぜない）
+export function downloadPeriods(purchases, docType) {
+  const months = [...new Set(purchases.filter((p) => p.status === '確定' && p.docType === docType).map((p) => p.date.slice(0, 7)))].sort().reverse();
   const out = [];
   for (const m of months) {
     const y = m.slice(0, 4);
@@ -179,8 +218,8 @@ export function downloadPeriods(purchases) {
   return out;
 }
 // 期間の確定した書類と、ZIPの中の名前（月のフォルダ。同じ名前は番号を付けて分ける）
-export function downloadPlan(purchases, key) {
-  const list = purchases.filter((p) => p.status === '確定' && (p.date.startsWith(key + '/') || p.date.slice(0, 7) === key)).sort((a, b) => a.date.localeCompare(b.date) || a.supplier.localeCompare(b.supplier, 'ja'));
+export function downloadPlan(purchases, key, docType) {
+  const list = purchases.filter((p) => p.status === '確定' && p.docType === docType && (p.date.startsWith(key + '/') || p.date.slice(0, 7) === key)).sort((a, b) => a.date.localeCompare(b.date) || a.supplier.localeCompare(b.supplier, 'ja'));
   const used = new Set();
   return list.map((p) => {
     if (!p.original?.path) return { p, path: '' };

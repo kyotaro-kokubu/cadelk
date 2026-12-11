@@ -70,7 +70,16 @@ cd /Users/kokubunkyoutarou/Development/ca.del.k && npm run test:rules
 ## 仕入の読み取り結果（JSON）
 
 「取込」→「仕入」でファイルを選ぶか、貼り付けて取り込む形。金額は円、`lines` の `amount` は税抜。値引きはマイナスの行、入金・振込・繰越は入れない。`qty` は本数（ケース×入数＋バラ）。
-請求書は、明細ごとに元の納品書の `slipNo` と `date` を付ける（納品書との照合に使う）。
+請求書は、明細ごとに元の納品書の `slipNo` と `date` を付ける（納品書の消込に使う）。
+
+### 納品書の消込（`effectivePurchases`）
+
+納品書は請求書が届くまでの速報、請求書が最終。二重に数えない。消込の結果は保存せず、書類から毎回計算する。
+
+- 同じ仕入先で伝票番号が同じ納品書を消し込む。金額が違えば請求書の金額で数え、確認の一覧に出す
+- 番号が合わないもの（タノムの発注番号など）は、同じ仕入先・同じ税抜額で日付の差が14日以内の伝票で消し込む。請求日より後の納品書は対象外
+- 締めの請求書（月末の日付か、伝票が2つ以上）が届いた期間の納品書は、請求書になければ数えず「請求書にない」と出す。次の請求書に載っていれば、そのときに数える
+- どれにも当たらない納品書は「請求待ち」で、納品書の金額で数える
 
 ```json
 { "purchases": [ { "supplier": "仕入先A", "docType": "納品書", "date": "2026-12-05", "slipNo": "00123",
@@ -84,7 +93,7 @@ cd /Users/kokubunkyoutarou/Development/ca.del.k && npm run test:rules
 
 - 置き場所は `stores/{店舗}/originals/{SHA-256}.{拡張子}`。書類には `original`（path・元の名前・種類・大きさ・ハッシュ）を残す。ルールは `storage.rules`：メンバーだけ読める・置ける、上書きと削除はできない（付け直すと別のファイルとして増え、書類の `original` だけ変わる）。PDFか画像で20MB未満
 - 保存済みと同じ書類・確認待ちにある書類で原本がまだないものには、取込のときに原本だけ付ける（あとから原本を入れ直すとき用）
-- 「保存済みの仕入」から1件ずつ開け、期間を選んでZIP（月のフォルダ・`日付_仕入先_種類_伝票番号` の名前・一覧.csv）でまとめて取り出せる。ZIP はブラウザで作るので、バケットに CORS の設定（`cors.json`）が要る
+- 「保存済みの仕入」は請求書と納品書のタブに分かれる。行のボタンで1件ずつ、または期間を選んでZIP（月のフォルダ・`日付_仕入先_種類_伝票番号` の名前・一覧.csv）でまとめて取り出せる。ZIPと一覧表に入るのは開いているタブの種類だけ（確定申告には請求書だけを使うため）。ZIP はブラウザで作るので、バケットに CORS の設定（`cors.json`）が要る
 - Blaze プランが要る（米国リージョンのバケットなら 5GB まで無料）。公開は `npx firebase deploy --only hosting,storage --project cadelk-sake-report`
 - メンバーかどうかを Firestore で見るため、Storage のサービスアカウント（`service-{プロジェクト番号}@gcp-sa-firebasestorage.iam.gserviceaccount.com`）に `roles/firebaserules.firestoreServiceAgent` が要る。`firebase deploy` はルールの中身が変わったときだけ付けるか聞く（`--non-interactive` では付かず、原本の保存が「権限がありません」になる）。付いていなければ Cloud Shell で `gcloud projects add-iam-policy-binding {プロジェクト} --member=serviceAccount:{上のアカウント} --role=roles/firebaserules.firestoreServiceAgent`
 - CORS（初回だけ。設定済み）：Cloud Shell で `cors.json` を作り `gcloud storage buckets update gs://{バケット} --cors-file=cors.json`
