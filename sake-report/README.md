@@ -93,7 +93,7 @@ cd /Users/kokubunkyoutarou/Development/ca.del.k && npm run test:rules
 
 - 置き場所は `stores/{店舗}/originals/{SHA-256}.{拡張子}`。書類には `original`（path・元の名前・種類・大きさ・ハッシュ）を残す。ルールは `storage.rules`：メンバーだけ読める・置ける、上書きと削除はできない（付け直すと別のファイルとして増え、書類の `original` だけ変わる）。PDFか画像で20MB未満
 - 保存済みと同じ書類・確認待ちにある書類で原本がまだないものには、取込のときに原本だけ付ける（あとから原本を入れ直すとき用）
-- 「保存済みの仕入」は請求書と納品書のタブに分かれる。行のボタンで1件ずつ、または期間を選んでZIP（月のフォルダ・`日付_仕入先_種類_伝票番号` の名前・一覧.csv）でまとめて取り出せる。ZIPと一覧表に入るのは開いているタブの種類だけ（確定申告には請求書だけを使うため）。ZIP はブラウザで作るので、バケットに CORS の設定（`cors.json`）が要る
+- 「保存済みの仕入」は請求書と納品書のタブに分かれる。行のボタンで1件ずつ、または期間を選んでZIP（月のフォルダ・`日付_仕入先_種類_伝票番号` の名前・一覧.csv）でまとめて取り出せる。請求書のタブは金額を税抜・税込で切り替えられる（税込は請求書の合計 `total` をそのまま使い、税率から計算しない。納品書は税抜だけ）。ZIPと一覧表に入るのは開いているタブの種類だけ（確定申告には請求書だけを使うため）。ZIP はブラウザで作るので、バケットに CORS の設定（`cors.json`）が要る
 - Blaze プランが要る（米国リージョンのバケットなら 5GB まで無料）。公開は `npx firebase deploy --only hosting,storage --project cadelk-sake-report`
 - メンバーかどうかを Firestore で見るため、Storage のサービスアカウント（`service-{プロジェクト番号}@gcp-sa-firebasestorage.iam.gserviceaccount.com`）に `roles/firebaserules.firestoreServiceAgent` が要る。`firebase deploy` はルールの中身が変わったときだけ付けるか聞く（`--non-interactive` では付かず、原本の保存が「権限がありません」になる）。付いていなければ Cloud Shell で `gcloud projects add-iam-policy-binding {プロジェクト} --member=serviceAccount:{上のアカウント} --role=roles/firebaserules.firestoreServiceAgent`
 - CORS（初回だけ。設定済み）：Cloud Shell で `cors.json` を作り `gcloud storage buckets update gs://{バケット} --cors-file=cors.json`

@@ -273,6 +273,7 @@ details.inv > summary::-webkit-details-marker { display: none; }
 details.inv > summary::before { content: '▸'; position: absolute; left: 2px; top: 8px; color: var(--muted); }
 details.inv[open] > summary::before { content: '▾'; }
 .inv-body { padding: 0 0 10px; }
+.ctl.buy-tax { grid-template-columns: auto minmax(0, 14em); margin: 0 0 12px; }
 .inv-wrap { position: relative; }
 .inv-wrap > details.inv > summary { padding-right: 112px; min-height: 48px; }
 .inv-dl { position: absolute; top: 9px; right: 0; width: 100px; }

@@ -15,6 +15,12 @@ const openBuys = new Set(); // 明細を開いている保存済みの書類
 // 取込の結果。毎晩の自動取込（ブラウザ操作）もこの表示と data-* を読むので、形を変えるときは README も直す
 let result = { state: '', text: '', saved: 0, waiting: 0, skipped: 0, originals: 0 };
 let buyTab = '請求書'; // 保存済みの仕入で見ている種類（請求書＝最終、納品書＝途中の速報）
+// 請求書の金額の表示（excl＝税抜、incl＝税込）。納品書は税抜しか載っていないことがあるので、いつも税抜。選んだ方を端末に覚える
+const TAX_PREF = 'cadelk.pref.buyTax';
+let buyTax = 'excl';
+try {
+  if (localStorage.getItem(TAX_PREF) === 'incl') buyTax = 'incl';
+} catch {} // 保存できないブラウザでは毎回税抜から
 let zipMsg = '';
 let zipBusy = false;
 
@@ -169,7 +175,7 @@ function buyBody(p) {
         )
         .join('')}</ul>`
     : '<p class="muted">明細はありません（合計額だけの書類）</p>';
-  return `${lines}
+  return `${lines}${p.docType === '請求書' && buyTax === 'incl' && p.lines.length ? '<p class="muted">明細の金額は税抜です（税込は合計だけが請求書に載っています）</p>' : ''}
     <dl class="inv-sum"><dt>小計（税抜）</dt><dd>${yen(p.net)}</dd>${
       p.docType === '納品書' && !p.tax && p.total === p.net ? '<dt>消費税</dt><dd>請求書で計算</dd>' : `<dt>消費税</dt><dd>${yen(p.tax)}</dd><dt class="grand">合計（税込）</dt><dd class="grand">${yen(p.total)}</dd>`
     }</dl>
@@ -180,13 +186,16 @@ function buyBody(p) {
 // 納品書の消込の状態（請求書と突き合わせた結果）
 const NOTE_CHIP = { 消込済み: ['ok', '消込済み'], 金額が違う: ['warn', '消込済み・金額が違う'], 請求書にない: ['warn', '請求書にない'], 請求待ち: ['', '請求待ち'] };
 const sumNet = (list) => list.reduce((t, p) => t + p.net, 0);
+// 税込は請求書に書かれた合計をそのまま使う（税率から計算すると、端数処理の違いで1円ずれることがある）
+const invoiceAmount = (list) => (buyTax === 'incl' ? `税込 ${yen(list.reduce((t, p) => t + p.total, 0))}` : `税抜 ${yen(sumNet(list))}`);
+const rowAmount = (p) => (p.docType === '請求書' ? invoiceAmount([p]) + (buyTax === 'incl' && !p.tax ? '（消費税の記載なし）' : '') : `税抜 ${yen(p.net)}`);
 
 function buyRow(p, notes) {
   const [cls, label] = (p.docType === '納品書' && NOTE_CHIP[notes.get(p.id)?.state]) || [];
   const id = esc(p.id);
   return `<div class="inv-wrap" data-buy="${id}"><details class="inv" data-buy="${id}" ${openBuys.has(p.id) ? 'open' : ''}><summary><div class="inv-head"><b>${esc(md(p.date))}</b> ${esc(p.supplier)}${
     label ? ` <span class="chip ${cls}">${label}</span>` : ''
-  }${p.autoSaved ? ' <span class="chip ok">自動保存</span>' : ''}<br><small class="muted">${p.slipNo ? `伝票 ${esc(p.slipNo)} ／ ` : ''}${p.lines.length}明細 ／ 税抜 ${yen(p.net)}</small></div></summary>
+  }${p.autoSaved ? ' <span class="chip ok">自動保存</span>' : ''}<br><small class="muted">${p.slipNo ? `伝票 ${esc(p.slipNo)} ／ ` : ''}${p.lines.length}明細 ／ ${rowAmount(p)}</small></div></summary>
     <div class="inv-body">${openBuys.has(p.id) ? buyBody(p) : ''}</div></details>${
       p.original?.path ? '<button class="btn small inv-dl" data-orig-dl>ダウンロード</button>' : '<button class="btn small inv-dl none" data-orig-attach>原本を付ける</button>'
     }</div>`;
@@ -194,7 +203,7 @@ function buyRow(p, notes) {
 
 // 月の見出し。納品書は請求書が届くまでの速報なので、請求書とは足さない
 function monthMeta(list, notes) {
-  if (buyTab === '請求書') return `${list.length}件 ／ 税抜 ${yen(sumNet(list))}`;
+  if (buyTab === '請求書') return `${list.length}件 ／ ${invoiceAmount(list)}`;
   const wait = list.filter((p) => notes.get(p.id)?.state === '請求待ち');
   const check = list.filter((p) => ['金額が違う', '請求書にない'].includes(notes.get(p.id)?.state)).length;
   return `${list.length}件 ／ ${wait.length ? `請求待ち ${wait.length}件 ${yen(sumNet(wait))}` : check ? `要確認 ${check}件` : 'すべて消込済み'}`;
@@ -215,6 +224,12 @@ function savedCard(confirmed, notes) {
         ? '最終の金額です。確定申告にはこちらを使います。'
         : '請求書が届くまでの速報です。請求書が届くと消し込み、仕入には請求書の分だけを数えます。「請求待ち」は、まだ請求書が届いていないものです。'
     }</p>${
+      buyTab === '請求書'
+        ? `<div class="ctl buy-tax"><span>金額</span><div class="seg" id="buy-tax">${[['excl', '税抜'], ['incl', '税込']]
+            .map(([v, t]) => `<button data-v="${v}" class="${v === buyTax ? 'on' : ''}" aria-pressed="${v === buyTax}">${t}</button>`)
+            .join('')}</div></div>`
+        : ''
+    }${
       periods.length
         ? `<div class="row"><select id="orig-period" aria-label="ダウンロードする期間">${periods
             .map((x) => `<option value="${esc(x.key)}" ${x.key === period ? 'selected' : ''}>${esc(x.label)}</option>`)
@@ -349,6 +364,13 @@ $('#purchases').addEventListener('click', async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.id === 'orig-zip') return downloadZip($('#orig-period').value);
+  if (b.closest('#buy-tax')) {
+    buyTax = b.dataset.v;
+    try {
+      localStorage.setItem(TAX_PREF, buyTax);
+    } catch {}
+    return renderPurchases();
+  }
   if (b.closest('#buy-type')) {
     if (zipBusy) return; // まとめてダウンロードの途中で、メッセージと種類が食い違わないように
     buyTab = b.dataset.v;
